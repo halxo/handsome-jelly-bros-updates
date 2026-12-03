@@ -1,0 +1,8 @@
+{
+  "game": "Handsome Jelly Bros",
+  "engine": "Empathy 2D Engine",
+  "version": "1.0.1",
+  "download_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/HandsomeJellyBros.exe",
+  "sha256": "27e185b64fd9ac581cc056ff4caad4d3721212ff4d97b5426f22d6300c15f30a",
+  "notes": "Super Mario jump height (237px), one-way floating platforms, 100 levels, and live HTTPS updater!"
+}
