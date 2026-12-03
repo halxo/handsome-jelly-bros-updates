@@ -43,7 +43,9 @@ typedef enum GameMode {
     MODE_LEVEL_CLEAR,
     MODE_GAME_OVER,
     MODE_VICTORY,
-    MODE_PERMIT_LOCKED
+    MODE_PERMIT_LOCKED,
+    MODE_DLC_MENU,
+    MODE_REDEEM_MENU
 } GameMode;
 
 typedef struct Platform {
@@ -123,7 +125,14 @@ typedef struct GameState {
     bool dlc_unlocked;
     bool golden_skin;
     int64_t unlock_epoch;
+    char permit_code[64];
     char permit_tier[32];
+
+    int menu_cursor;
+    int dlc_cursor;
+    char code_input[48];
+    int code_len;
+    char code_msg[80];
 
     int max_unlocked_level;
     int selected_level;
@@ -421,6 +430,7 @@ static bool game_init(EmpEngine *eng, void *user) {
     g->max_unlocked_level = 0;
     g->selected_level = 0;
     g->best_score = 0;
+    snprintf(g->permit_code, sizeof(g->permit_code), "NONE");
     snprintf(g->permit_tier, sizeof(g->permit_tier), "STANDARD");
 
     {
@@ -432,7 +442,8 @@ static bool game_init(EmpEngine *eng, void *user) {
             while (fgets(line, sizeof(line), pf)) {
                 char *nl = strpbrk(line, "\r\n");
                 if (nl) *nl = '\0';
-                if (strncmp(line, "tier=", 5) == 0) snprintf(g->permit_tier, sizeof(g->permit_tier), "%.31s", line + 5);
+                if (strncmp(line, "code=", 5) == 0) snprintf(g->permit_code, sizeof(g->permit_code), "%.63s", line + 5);
+                else if (strncmp(line, "tier=", 5) == 0) snprintf(g->permit_tier, sizeof(g->permit_tier), "%.31s", line + 5);
                 else if (strncmp(line, "unlock_epoch=", 13) == 0) g->unlock_epoch = strtoll(line + 13, NULL, 10);
                 else if (strncmp(line, "dlc=", 4) == 0) g->dlc_unlocked = (atoi(line + 4) != 0);
             }
@@ -471,37 +482,175 @@ static void write_save(const GameState *g, const EmpEngine *eng) {
     }
 }
 
+static void write_permit(const GameState *g, const EmpEngine *eng) {
+    char ppath[600];
+    snprintf(ppath, sizeof(ppath), "%s/permit.cfg", eng->base_dir);
+    FILE *pf = fopen(ppath, "wb");
+    if (pf) {
+        fprintf(pf, "code=%s\r\ntier=%s\r\nunlock_epoch=%lld\r\ndlc=%d\r\n",
+                g->permit_code, g->permit_tier, (long long)g->unlock_epoch, g->dlc_unlocked ? 1 : 0);
+        fclose(pf);
+    }
+}
+
+static void redeem_code_ingame(GameState *g, EmpEngine *eng) {
+    if (strcmp(g->code_input, "PP-DEV-HANDSOME-2026") == 0) {
+        snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
+        snprintf(g->permit_tier, sizeof(g->permit_tier), "DEVELOPER");
+        g->unlock_epoch = 0;
+        g->dlc_unlocked = true;
+        write_permit(g, eng);
+        emp_play_sfx(eng, EMP_SFX_STAR);
+        snprintf(g->code_msg, sizeof(g->code_msg), "DEVELOPER CODE ACCEPTED! ALL DLC UNLOCKED!");
+    } else if (strcmp(g->code_input, "PP-DLC-GOLDEN-JELLY") == 0) {
+        g->dlc_unlocked = true;
+        write_permit(g, eng);
+        emp_play_sfx(eng, EMP_SFX_STAR);
+        snprintf(g->code_msg, sizeof(g->code_msg), "DLC UNLOCKED! GOLDEN SKIN & BOSS RUSH READY!");
+    } else if (strcmp(g->code_input, "PPA-7749-PICKLE-A") == 0) {
+        snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
+        snprintf(g->permit_tier, sizeof(g->permit_tier), "TIER_A");
+        g->unlock_epoch = 1796457600LL;
+        g->dlc_unlocked = true;
+        write_permit(g, eng);
+        emp_play_sfx(eng, EMP_SFX_STAR);
+        snprintf(g->code_msg, sizeof(g->code_msg), "TIER A APPLIED! SAT DEC 5 + ALL DLC!");
+    } else if (strcmp(g->code_input, "PPB-4048-PICKLE-B") == 0) {
+        snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
+        snprintf(g->permit_tier, sizeof(g->permit_tier), "TIER_B");
+        g->unlock_epoch = 1796630400LL;
+        write_permit(g, eng);
+        emp_play_sfx(eng, EMP_SFX_COIN);
+        snprintf(g->code_msg, sizeof(g->code_msg), "TIER B APPLIED! UNLOCKS MON DEC 7!");
+    } else if (strcmp(g->code_input, "PPC-9912-PICKLE-C") == 0) {
+        snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
+        snprintf(g->permit_tier, sizeof(g->permit_tier), "TIER_C");
+        g->unlock_epoch = 1796803200LL;
+        write_permit(g, eng);
+        emp_play_sfx(eng, EMP_SFX_COIN);
+        snprintf(g->code_msg, sizeof(g->code_msg), "TIER C APPLIED! UNLOCKS WED DEC 9!");
+    } else {
+        emp_play_sfx(eng, EMP_SFX_HURT);
+        snprintf(g->code_msg, sizeof(g->code_msg), "INVALID CODE! ENTER FULL PERMIT OR DLC CODE.");
+        return;
+    }
+    g->code_len = 0;
+    g->code_input[0] = '\0';
+}
+
 static void game_update(EmpEngine *eng, float dt, void *user) {
     GameState *g = (GameState *)user;
 
-    if (eng->input.mute_pressed) eng->muted = !eng->muted;
-    if (eng->input.escape_pressed) { eng->running = false; return; }
+    if (eng->input.mute_pressed && g->mode != MODE_REDEEM_MENU) eng->muted = !eng->muted;
+
+    if (g->mode == MODE_REDEEM_MENU) {
+        if (eng->input.escape_pressed) {
+            g->mode = (g->unlock_epoch > (int64_t)time(NULL)) ? MODE_PERMIT_LOCKED : MODE_TITLE;
+            return;
+        }
+        if (eng->input.typed_char != 0 && g->code_len < 40) {
+            char ch = eng->input.typed_char;
+            if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+            g->code_input[g->code_len++] = ch;
+            g->code_input[g->code_len] = '\0';
+        }
+        if (eng->input.backspace_pressed && g->code_len > 0) {
+            g->code_input[--g->code_len] = '\0';
+        }
+        if (eng->input.enter_pressed) {
+            if (g->code_len == 0) {
+                g->mode = (g->unlock_epoch > (int64_t)time(NULL)) ? MODE_PERMIT_LOCKED : MODE_TITLE;
+            } else {
+                redeem_code_ingame(g, eng);
+            }
+        }
+        return;
+    }
+
+    if (eng->input.escape_pressed) {
+        if (g->mode == MODE_DLC_MENU || g->mode == MODE_PLAYING) {
+            g->mode = MODE_TITLE;
+            return;
+        }
+        eng->running = false;
+        return;
+    }
 
     if (g->mode == MODE_PERMIT_LOCKED) {
         if (g->unlock_epoch <= (int64_t)time(NULL)) {
             g->mode = MODE_TITLE;
+        } else if (eng->input.enter_pressed) {
+            g->code_len = 0; g->code_input[0] = '\0'; g->code_msg[0] = '\0';
+            g->mode = MODE_REDEEM_MENU;
+        }
+        return;
+    }
+
+    if (g->mode == MODE_DLC_MENU) {
+        if (eng->input.up_pressed) { g->dlc_cursor = (g->dlc_cursor + 2) % 3; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.down_pressed) { g->dlc_cursor = (g->dlc_cursor + 1) % 3; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            if (g->dlc_cursor == 0) {
+                if (g->dlc_unlocked) {
+                    g->golden_skin = !g->golden_skin;
+                    emp_play_sfx(eng, EMP_SFX_STAR);
+                } else {
+                    emp_play_sfx(eng, EMP_SFX_HURT);
+                }
+            } else if (g->dlc_cursor == 1) {
+                if (g->dlc_unlocked) {
+                    g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                    load_level(g, eng, 9);
+                    g->mode = MODE_PLAYING;
+                    emp_play_sfx(eng, EMP_SFX_STAR);
+                } else {
+                    emp_play_sfx(eng, EMP_SFX_HURT);
+                }
+            } else {
+                g->mode = MODE_TITLE;
+            }
         }
         return;
     }
 
     if (g->mode != MODE_PLAYING) {
-        if (g->mode == MODE_TITLE && g->max_unlocked_level > 0) {
-            if (eng->input.left_pressed && g->selected_level > 0) {
-                g->selected_level--;
-                load_level(g, eng, g->selected_level);
+        if (g->mode == MODE_TITLE) {
+            if (eng->input.up_pressed) { g->menu_cursor = (g->menu_cursor + 3) % 4; emp_play_sfx(eng, EMP_SFX_LAND); }
+            if (eng->input.down_pressed) { g->menu_cursor = (g->menu_cursor + 1) % 4; emp_play_sfx(eng, EMP_SFX_LAND); }
+            if (g->menu_cursor == 0 && g->max_unlocked_level > 0) {
+                if (eng->input.left_pressed && g->selected_level > 0) {
+                    g->selected_level--;
+                    load_level(g, eng, g->selected_level);
+                }
+                if (eng->input.right_pressed && g->selected_level < g->max_unlocked_level) {
+                    g->selected_level++;
+                    load_level(g, eng, g->selected_level);
+                }
             }
-            if (eng->input.right_pressed && g->selected_level < g->max_unlocked_level) {
-                g->selected_level++;
-                load_level(g, eng, g->selected_level);
+            if (eng->input.enter_pressed || eng->input.jump_pressed) {
+                if (g->menu_cursor == 0) {
+                    g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                    load_level(g, eng, g->selected_level);
+                    g->mode = MODE_PLAYING;
+                } else if (g->menu_cursor == 1) {
+                    g->dlc_cursor = 0;
+                    g->mode = MODE_DLC_MENU;
+                } else if (g->menu_cursor == 2) {
+                    g->code_len = 0; g->code_input[0] = '\0'; g->code_msg[0] = '\0';
+                    g->mode = MODE_REDEEM_MENU;
+                } else {
+                    eng->running = false;
+                }
             }
+            return;
         }
         if (eng->input.enter_pressed || eng->input.jump_pressed) {
-            if (g->mode == MODE_TITLE || g->mode == MODE_GAME_OVER || g->mode == MODE_VICTORY) {
+            if (g->mode == MODE_GAME_OVER || g->mode == MODE_VICTORY) {
                 g->hearts = 3;
                 g->score = 0;
                 g->coins_collected = 0;
                 g->empathy_defeated = 0;
-                load_level(g, eng, g->mode == MODE_TITLE ? g->selected_level : g->level_idx);
+                load_level(g, eng, g->level_idx);
                 g->mode = MODE_PLAYING;
             } else if (g->mode == MODE_LEVEL_CLEAR) {
                 load_level(g, eng, g->level_idx + 1);
@@ -902,9 +1051,10 @@ static void game_render(EmpEngine *eng, void *user) {
     emp_draw_text(eng, &s->font_atlas, g->level_name, VIEW_W - (int)strlen(g->level_name) * 12 - 14, 14, 1);
 
     if (g->mode != MODE_PLAYING) {
-        emp_draw_rect_alpha(eng, 0, 44, VIEW_W, VIEW_H - 44, 0xA00F172Au);
-        emp_draw_sprite(eng, &s->title_banner, (VIEW_W - s->title_banner.w) * 0.5f, 84.0f, false);
-        emp_draw_sprite_scaled_world(eng, &s->hero_star, eng->cam_x + VIEW_W * 0.5f, 308.0f, 1.55f, 1.55f, false, 255);
+        emp_draw_rect_alpha(eng, 0, 44, VIEW_W, VIEW_H - 44, 0xAC0F172Au);
+        emp_draw_sprite(eng, &s->title_banner, (VIEW_W - s->title_banner.w) * 0.5f, 62.0f, false);
+        emp_draw_sprite_scaled_world(eng, g->golden_skin ? &s->hero_star : &s->hero_idle,
+                                     eng->cam_x + VIEW_W * 0.5f, 260.0f, 1.35f, 1.35f, false, 255);
 
         if (g->mode == MODE_PERMIT_LOCKED) {
             int64_t rem = g->unlock_epoch - (int64_t)time(NULL);
@@ -915,16 +1065,65 @@ static void game_render(EmpEngine *eng, void *user) {
             int64_t sec = rem % 60;
             snprintf(buf, sizeof(buf), "PERMIT LOCKED (%s) - %lldD %02lld:%02lld:%02lld",
                      g->permit_tier, (long long)d, (long long)h, (long long)m, (long long)sec);
-            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 344, 1);
-            emp_draw_text_centered(eng, &s->font_atlas, "OPEN EMPATHYUPDATER.EXE TO ENTER A NEW OR DLC CODE!", VIEW_W / 2, 392, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 310, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "PRESS ENTER TO REDEEM A NEW PERMIT OR DLC CODE", VIEW_W / 2, 356, 1);
         } else if (g->mode == MODE_TITLE) {
-            snprintf(buf, sizeof(buf), "START LVL: %d/%d (LEFT/RIGHT)   BEST: %05d",
-                     g->selected_level + 1, g->max_unlocked_level + 1, g->best_score);
-            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 332, 1);
+            snprintf(buf, sizeof(buf), "PERMIT: %s  |  DLC: %s  |  BEST: %05d",
+                     g->permit_tier, g->dlc_unlocked ? "ALL UNLOCKED" : "NONE", g->best_score);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 282, 1);
+
+            char play_lbl[64];
+            snprintf(play_lbl, sizeof(play_lbl), "PLAY GAME (LVL %d/%d)", g->selected_level + 1, g->max_unlocked_level + 1);
+            const char *items[4] = {
+                play_lbl,
+                g->dlc_unlocked ? "DLC MANAGER (UNLOCKED!)" : "DLC MANAGER (LOCKED)",
+                "REDEEM PERMIT / DLC CODE",
+                "QUIT GAME"
+            };
+            for (int i = 0; i < 4; i++) {
+                int iy = 320 + i * 36;
+                if (i == g->menu_cursor) {
+                    emp_draw_rect_alpha(eng, VIEW_W / 2 - 220, iy - 6, 440, 28, 0xC0EC4899u);
+                    snprintf(buf, sizeof(buf), "> %s <", items[i]);
+                    emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy, 1);
+                } else {
+                    emp_draw_text_centered(eng, &s->font_atlas, items[i], VIEW_W / 2, iy, 1);
+                }
+            }
+            emp_draw_text_centered(eng, &s->font_atlas, "UP/DOWN: SELECT   LEFT/RIGHT: LEVEL   ENTER: CONFIRM", VIEW_W / 2, 474, 1);
+        } else if (g->mode == MODE_DLC_MENU) {
             emp_draw_text_centered(eng, &s->font_atlas,
-                g->dlc_unlocked ? "DLC: G=GOLDEN SKIN  B=BOSS RUSH  MOVE:A/D  JUMP:SPACE" : "MOVE: ARROWS / A-D   JUMP: SPACE / W   MUTE: M",
-                VIEW_W / 2, 366, 1);
-            emp_draw_text_centered(eng, &s->font_atlas, "PRESS SPACE OR ENTER TO PLAY!", VIEW_W / 2, 418, 2);
+                g->dlc_unlocked ? "DLC MANAGER - ALL DLC ACTIVE!" : "DLC MANAGER - REDEEM A DLC CODE FIRST!",
+                VIEW_W / 2, 286, 1);
+
+            char skin_lbl[64];
+            snprintf(skin_lbl, sizeof(skin_lbl), "GOLDEN JELLY SKIN: [%s]",
+                     !g->dlc_unlocked ? "LOCKED" : (g->golden_skin ? "ON" : "OFF"));
+            const char *ditems[3] = {
+                skin_lbl,
+                g->dlc_unlocked ? "LAUNCH BOSS RUSH (LVL 10)" : "BOSS RUSH MODE: [LOCKED]",
+                "BACK TO MAIN MENU"
+            };
+            for (int i = 0; i < 3; i++) {
+                int iy = 330 + i * 40;
+                if (i == g->dlc_cursor) {
+                    emp_draw_rect_alpha(eng, VIEW_W / 2 - 220, iy - 6, 440, 28, 0xC0EC4899u);
+                    snprintf(buf, sizeof(buf), "> %s <", ditems[i]);
+                    emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy, 1);
+                } else {
+                    emp_draw_text_centered(eng, &s->font_atlas, ditems[i], VIEW_W / 2, iy, 1);
+                }
+            }
+            emp_draw_text_centered(eng, &s->font_atlas, "ENTER/SPACE: TOGGLE OR LAUNCH   ESC: BACK", VIEW_W / 2, 474, 1);
+        } else if (g->mode == MODE_REDEEM_MENU) {
+            emp_draw_text_centered(eng, &s->font_atlas, "ENTER PICKLE PAPER PERMIT OR DLC CODE:", VIEW_W / 2, 290, 1);
+            emp_draw_rect_alpha(eng, VIEW_W / 2 - 230, 322, 460, 38, 0xE01E293Bu);
+            snprintf(buf, sizeof(buf), "%s%s", g->code_input, (((int)(eng->time * 2.5f)) & 1) ? "_" : " ");
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 333, 1);
+            if (g->code_msg[0]) {
+                emp_draw_text_centered(eng, &s->font_atlas, g->code_msg, VIEW_W / 2, 382, 1);
+            }
+            emp_draw_text_centered(eng, &s->font_atlas, "TYPE CODE + PRESS ENTER TO REDEEM   ESC: BACK", VIEW_W / 2, 466, 1);
         } else if (g->mode == MODE_LEVEL_CLEAR) {
             snprintf(buf, sizeof(buf), "LEVEL %d/%d CLEAR!", g->level_idx + 1, TOTAL_LEVELS);
             emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 344, 2);

@@ -125,12 +125,20 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     if (!was_down) g_eng->input.jump_pressed = true;
                     g_eng->input.jump = true;
                 }
+                if (wParam == VK_UP && !was_down)     g_eng->input.up_pressed = true;
+                if (wParam == VK_DOWN && !was_down)   g_eng->input.down_pressed = true;
+                if (wParam == VK_BACK && !was_down)   g_eng->input.backspace_pressed = true;
                 if (wParam == VK_RETURN && !was_down) g_eng->input.enter_pressed = true;
                 if (wParam == 'R' && !was_down)       g_eng->input.restart_pressed = true;
                 if (wParam == 'M' && !was_down)       g_eng->input.mute_pressed = true;
                 if (wParam == 'G' && !was_down)       g_eng->input.golden_pressed = true;
                 if (wParam == 'B' && !was_down)       g_eng->input.boss_rush_pressed = true;
                 if (wParam == VK_ESCAPE && !was_down) g_eng->input.escape_pressed = true;
+            }
+            return 0;
+        case WM_CHAR:
+            if (g_eng && wParam >= 32 && wParam < 127) {
+                g_eng->input.typed_char = (char)wParam;
             }
             return 0;
         case WM_KEYUP:
@@ -222,13 +230,17 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
     while (eng->running) {
         eng->input.left_pressed = false;
         eng->input.right_pressed = false;
+        eng->input.up_pressed = false;
+        eng->input.down_pressed = false;
         eng->input.jump_pressed = false;
         eng->input.enter_pressed = false;
         eng->input.restart_pressed = false;
         eng->input.mute_pressed = false;
         eng->input.golden_pressed = false;
         eng->input.boss_rush_pressed = false;
+        eng->input.backspace_pressed = false;
         eng->input.escape_pressed = false;
+        eng->input.typed_char = 0;
 
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {

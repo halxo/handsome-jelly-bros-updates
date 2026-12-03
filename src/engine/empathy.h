@@ -20,13 +20,17 @@ typedef struct EmpInput {
     bool jump;
     bool left_pressed;
     bool right_pressed;
+    bool up_pressed;
+    bool down_pressed;
     bool jump_pressed;
     bool enter_pressed;
     bool restart_pressed;
     bool mute_pressed;
     bool golden_pressed;
     bool boss_rush_pressed;
+    bool backspace_pressed;
     bool escape_pressed;
+    char typed_char;
 } EmpInput;
 
 typedef struct EmpSpring {

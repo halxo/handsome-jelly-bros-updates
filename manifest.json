@@ -1,8 +1,8 @@
 {
   "game": "Handsome Jelly Bros",
   "engine": "Empathy 2D Engine",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "download_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/HandsomeJellyBros.exe",
-  "sha256": "b42c2a9b8280b49fbf7642f049566c3fd21c5a67a31b5c575784e8d701b3fca4",
-  "notes": "DLC Golden Jelly Skin (G), Boss Rush (B), Save Progress & Level Select!"
+  "sha256": "ab42d33792563e94a34624c7634b4ab7edda8723cef7c5688cf46959243988fe",
+  "notes": "Full in-game Main Menu, DLC Manager, and live Redeem Code screen!"
 }
