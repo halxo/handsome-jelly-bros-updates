@@ -1,8 +1,8 @@
 {
   "game": "Handsome Jelly Bros",
   "engine": "Empathy 2D Engine",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "download_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/HandsomeJellyBros.exe",
-  "sha256": "f0d0dadab6ad4dccd2174ab86f33db9fef631110e26ef10952dfeb318a0417f3",
-  "notes": "Rotated all permit and DLC codes to 29-character codes!"
+  "sha256": "baee98641b3d1b80c6193e1365b4f3a4838c95508857e9816fe930571b2a6f17",
+  "notes": "Chiptune music mixer, Boss Shockwaves, Spiky Empathy, Double-Jump Boots, Checkpoints, Sunglasses Skin, Speedrun & Endless Mode!"
 }

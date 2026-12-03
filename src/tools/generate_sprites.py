@@ -368,10 +368,76 @@ def make_world_and_hud_sprites():
     print("Generated world, HUD, font atlas, and title sprites")
 
 
+def make_extra_sprites():
+    # 1. Sunglasses Handsome (64x64)
+    face = load_handsome_face(44)
+    sh = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sh)
+    for (fx, fy) in ((21, 56), (43, 56)):
+        d.ellipse((fx - 10, fy - 6, fx + 10, fy + 6), fill=(225, 29, 72, 255), outline=(76, 5, 25, 255), width=2)
+    sh.alpha_composite(face, (10, 7))
+    # Cool pixel sunglasses across eyes
+    d.rectangle((18, 22, 31, 29), fill=(15, 23, 42, 255), outline=(250, 204, 21, 255), width=1)
+    d.rectangle((33, 22, 46, 29), fill=(15, 23, 42, 255), outline=(250, 204, 21, 255), width=1)
+    d.rectangle((30, 23, 34, 26), fill=(250, 204, 21, 255))
+    d.line((20, 24, 24, 24), fill=(255, 255, 255, 200), width=1)
+    d.line((35, 24, 39, 24), fill=(255, 255, 255, 200), width=1)
+    for (hx, hy) in ((8, 28), (56, 28)):
+        d.ellipse((hx - 6, hy - 6, hx + 6, hy + 6), fill=(255, 255, 255, 255), outline=(30, 41, 59, 255), width=2)
+    save_tga(sh, "hero_shades.tga")
+
+    # 2. Spiky Empathy (48x52)
+    for frame in (0, 1):
+        sp = Image.new("RGBA", (48, 52), (0, 0, 0, 0))
+        d = ImageDraw.Draw(sp)
+        top_off = 3 if frame == 1 else 0
+        # 3 sharp silver/yellow spikes on top
+        for sx in (12, 24, 36):
+            d.polygon([(sx - 6, 14 + top_off), (sx, 1 + top_off), (sx + 6, 14 + top_off)],
+                      fill=(253, 224, 71, 255), outline=(120, 53, 15, 255))
+        d.rounded_rectangle((3, 10 + top_off, 44, 49), radius=15,
+                            fill=(14, 165, 233, 255), outline=(7, 89, 133, 255), width=3)
+        d.ellipse((9, 14 + top_off, 20, 22 + top_off), fill=(186, 230, 253, 180))
+        for ex in (16, 32):
+            d.ellipse((ex - 5, 24 + top_off, ex + 5, 34 + top_off), fill=(255, 255, 255, 255), outline=(7, 89, 133, 255), width=2)
+            d.ellipse((ex - 2, 27 + top_off, ex + 2, 31 + top_off), fill=(15, 23, 42, 255))
+        d.line((10, 20 + top_off, 20, 24 + top_off), fill=(7, 89, 133, 255), width=3)
+        d.line((38, 20 + top_off, 28, 24 + top_off), fill=(7, 89, 133, 255), width=3)
+        save_tga(sp, f"empathy_spiky{frame + 1}.tga")
+
+    # 3. Boss Jelly Shockwave (28x28)
+    sw = Image.new("RGBA", (28, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sw)
+    d.ellipse((2, 2, 26, 26), fill=(244, 63, 94, 240), outline=(253, 224, 71, 255), width=3)
+    d.ellipse((8, 8, 20, 20), fill=(254, 240, 138, 255))
+    save_tga(sw, "jelly_shockwave.tga")
+
+    # 4. Double-Jump Jelly Boots Power-Up (32x32)
+    bt = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    d = ImageDraw.Draw(bt)
+    d.rounded_rectangle((4, 6, 16, 22), radius=4, fill=(56, 189, 248, 255), outline=(12, 74, 110, 255), width=2)
+    d.rounded_rectangle((4, 18, 28, 28), radius=6, fill=(56, 189, 248, 255), outline=(12, 74, 110, 255), width=2)
+    d.polygon([(18, 12), (28, 6), (24, 16)], fill=(253, 224, 71, 255), outline=(161, 98, 7, 255))
+    save_tga(bt, "boot_powerup.tga")
+
+    # 5. Checkpoint Flags (32x64)
+    for active, name in [(False, "checkpoint_off.tga"), (True, "checkpoint_on.tga")]:
+        cp = Image.new("RGBA", (32, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(cp)
+        d.rounded_rectangle((6, 8, 12, 62), radius=3, fill=(241, 245, 249, 255), outline=(51, 65, 85, 255), width=2)
+        d.ellipse((4, 4, 14, 14), fill=(251, 191, 36, 255), outline=(146, 64, 14, 255), width=2)
+        fcol = (34, 197, 94, 255) if active else (148, 163, 184, 230)
+        fout = (20, 83, 45, 255) if active else (71, 85, 105, 255)
+        d.polygon([(12, 12), (30, 20), (12, 28)], fill=fcol, outline=fout)
+        save_tga(cp, name)
+    print("Generated extra DLC, Spiky Empathy, Boot, Shockwave, and Checkpoint sprites")
+
+
 if __name__ == "__main__":
     make_hero_sprites()
     make_empathy_sprites()
     make_coins()
     make_tiles()
     make_world_and_hud_sprites()
+    make_extra_sprites()
     print(f"Done! All 2D sprites written to {OUT_DIR}")
