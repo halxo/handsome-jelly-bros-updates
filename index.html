@@ -121,6 +121,13 @@
         desc: "Developer Override — instant unlock with ALL DLC included!",
         dlc: true
       },
+      "PPDLC-6J3N-4W9P-2Z8T-GOLDJELY": {
+        tier: "ALL DLC CLEARANCE · INSTANT",
+        badgeClass: "bg-amber-400/20 text-amber-400 border border-amber-400/40",
+        unlockAt: 0,
+        desc: "DLC Pass — instant download with ALL DLC included!",
+        dlc: true
+      },
       "PPATA-8H5C-3F7Y-6D4N-PICKLE26": {
         tier: "TIER A · ALL DLC INCLUDED",
         badgeClass: "bg-emerald-500/20 text-emerald-500 border border-emerald-500/40",
@@ -145,7 +152,7 @@
     };
 
     function classifyPermit(raw) {
-      const code = raw.trim().toUpperCase();
+      const code = raw.replace(/\s+/g, "").toUpperCase();
       const match = PERMIT_CODES[code];
       if (!match) return null;
       return { code, ...match };
