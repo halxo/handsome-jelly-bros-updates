@@ -67,19 +67,19 @@ Function PermitPageLeave
     Abort
   ${EndIf}
 
-  ${If} $PermitCode == "PP-DEV-HANDSOME-2026"
+  ${If} $PermitCode == "PPDEV-9X4K-7M2Q-8V5R-HANDSOME"
     StrCpy $PermitTier "DEVELOPER"
     StrCpy $PermitUnlockEpoch "0"
     StrCpy $PermitDLC "1"
-  ${ElseIf} $PermitCode == "PPA-7749-PICKLE-A"
+  ${ElseIf} $PermitCode == "PPATA-8H5C-3F7Y-6D4N-PICKLE26"
     StrCpy $PermitTier "TIER_A"
     StrCpy $PermitUnlockEpoch "1796457600"
     StrCpy $PermitDLC "1"
-  ${ElseIf} $PermitCode == "PPB-4048-PICKLE-B"
+  ${ElseIf} $PermitCode == "PPBTB-2R9L-5G8M-3K6W-PICKLE26"
     StrCpy $PermitTier "TIER_B"
     StrCpy $PermitUnlockEpoch "1796630400"
     StrCpy $PermitDLC "0"
-  ${ElseIf} $PermitCode == "PPC-9912-PICKLE-C"
+  ${ElseIf} $PermitCode == "PPCTC-4Q7V-9B2X-5J3S-PICKLE26"
     StrCpy $PermitTier "TIER_C"
     StrCpy $PermitUnlockEpoch "1796803200"
     StrCpy $PermitDLC "0"

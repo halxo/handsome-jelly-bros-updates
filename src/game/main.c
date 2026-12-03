@@ -494,7 +494,7 @@ static void write_permit(const GameState *g, const EmpEngine *eng) {
 }
 
 static void redeem_code_ingame(GameState *g, EmpEngine *eng) {
-    if (strcmp(g->code_input, "PP-DEV-HANDSOME-2026") == 0) {
+    if (strcmp(g->code_input, "PPDEV-9X4K-7M2Q-8V5R-HANDSOME") == 0) {
         snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
         snprintf(g->permit_tier, sizeof(g->permit_tier), "DEVELOPER");
         g->unlock_epoch = 0;
@@ -502,12 +502,12 @@ static void redeem_code_ingame(GameState *g, EmpEngine *eng) {
         write_permit(g, eng);
         emp_play_sfx(eng, EMP_SFX_STAR);
         snprintf(g->code_msg, sizeof(g->code_msg), "DEVELOPER CODE ACCEPTED! ALL DLC UNLOCKED!");
-    } else if (strcmp(g->code_input, "PP-DLC-GOLDEN-JELLY") == 0) {
+    } else if (strcmp(g->code_input, "PPDLC-6J3N-4W9P-2Z8T-GOLDJELY") == 0) {
         g->dlc_unlocked = true;
         write_permit(g, eng);
         emp_play_sfx(eng, EMP_SFX_STAR);
         snprintf(g->code_msg, sizeof(g->code_msg), "DLC UNLOCKED! GOLDEN SKIN & BOSS RUSH READY!");
-    } else if (strcmp(g->code_input, "PPA-7749-PICKLE-A") == 0) {
+    } else if (strcmp(g->code_input, "PPATA-8H5C-3F7Y-6D4N-PICKLE26") == 0) {
         snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
         snprintf(g->permit_tier, sizeof(g->permit_tier), "TIER_A");
         g->unlock_epoch = 1796457600LL;
@@ -515,14 +515,14 @@ static void redeem_code_ingame(GameState *g, EmpEngine *eng) {
         write_permit(g, eng);
         emp_play_sfx(eng, EMP_SFX_STAR);
         snprintf(g->code_msg, sizeof(g->code_msg), "TIER A APPLIED! SAT DEC 5 + ALL DLC!");
-    } else if (strcmp(g->code_input, "PPB-4048-PICKLE-B") == 0) {
+    } else if (strcmp(g->code_input, "PPBTB-2R9L-5G8M-3K6W-PICKLE26") == 0) {
         snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
         snprintf(g->permit_tier, sizeof(g->permit_tier), "TIER_B");
         g->unlock_epoch = 1796630400LL;
         write_permit(g, eng);
         emp_play_sfx(eng, EMP_SFX_COIN);
         snprintf(g->code_msg, sizeof(g->code_msg), "TIER B APPLIED! UNLOCKS MON DEC 7!");
-    } else if (strcmp(g->code_input, "PPC-9912-PICKLE-C") == 0) {
+    } else if (strcmp(g->code_input, "PPCTC-4Q7V-9B2X-5J3S-PICKLE26") == 0) {
         snprintf(g->permit_code, sizeof(g->permit_code), "%s", g->code_input);
         snprintf(g->permit_tier, sizeof(g->permit_tier), "TIER_C");
         g->unlock_epoch = 1796803200LL;

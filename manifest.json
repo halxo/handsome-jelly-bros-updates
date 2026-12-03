@@ -1,8 +1,8 @@
 {
   "game": "Handsome Jelly Bros",
   "engine": "Empathy 2D Engine",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "download_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/HandsomeJellyBros.exe",
-  "sha256": "ab42d33792563e94a34624c7634b4ab7edda8723cef7c5688cf46959243988fe",
-  "notes": "Full in-game Main Menu, DLC Manager, and live Redeem Code screen!"
+  "sha256": "f0d0dadab6ad4dccd2174ab86f33db9fef631110e26ef10952dfeb318a0417f3",
+  "notes": "Rotated all permit and DLC codes to 29-character codes!"
 }

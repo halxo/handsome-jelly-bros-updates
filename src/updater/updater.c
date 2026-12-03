@@ -267,7 +267,7 @@ static void do_apply_code(void) {
     char *end = start + strlen(start);
     while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) *--end = '\0';
 
-    if (strcmp(start, "PP-DEV-HANDSOME-2026") == 0) {
+    if (strcmp(start, "PPDEV-9X4K-7M2Q-8V5R-HANDSOME") == 0) {
         snprintf(g_app.permit_code, sizeof(g_app.permit_code), "%s", start);
         snprintf(g_app.permit_tier, sizeof(g_app.permit_tier), "DEVELOPER");
         g_app.unlock_epoch = 0;
@@ -275,7 +275,7 @@ static void do_apply_code(void) {
         g_app.has_dlc = true;
         save_permit_file();
         append_log("Developer code accepted! Instant access + ALL DLC unlocked.");
-    } else if (strcmp(start, "PPA-7749-PICKLE-A") == 0) {
+    } else if (strcmp(start, "PPATA-8H5C-3F7Y-6D4N-PICKLE26") == 0) {
         snprintf(g_app.permit_code, sizeof(g_app.permit_code), "%s", start);
         snprintf(g_app.permit_tier, sizeof(g_app.permit_tier), "TIER_A");
         g_app.unlock_epoch = 1796457600LL;
@@ -283,21 +283,21 @@ static void do_apply_code(void) {
         g_app.has_dlc = true;
         save_permit_file();
         append_log("Tier A permit applied! Unlocks Saturday Dec 5 with ALL DLC.");
-    } else if (strcmp(start, "PPB-4048-PICKLE-B") == 0) {
+    } else if (strcmp(start, "PPBTB-2R9L-5G8M-3K6W-PICKLE26") == 0) {
         snprintf(g_app.permit_code, sizeof(g_app.permit_code), "%s", start);
         snprintf(g_app.permit_tier, sizeof(g_app.permit_tier), "TIER_B");
         g_app.unlock_epoch = 1796630400LL;
         g_app.has_permit = true;
         save_permit_file();
         append_log("Tier B permit applied! Unlocks Monday Dec 7.");
-    } else if (strcmp(start, "PPC-9912-PICKLE-C") == 0) {
+    } else if (strcmp(start, "PPCTC-4Q7V-9B2X-5J3S-PICKLE26") == 0) {
         snprintf(g_app.permit_code, sizeof(g_app.permit_code), "%s", start);
         snprintf(g_app.permit_tier, sizeof(g_app.permit_tier), "TIER_C");
         g_app.unlock_epoch = 1796803200LL;
         g_app.has_permit = true;
         save_permit_file();
         append_log("Tier C permit applied! Unlocks Wednesday Dec 9.");
-    } else if (strcmp(start, "PP-DLC-GOLDEN-JELLY") == 0) {
+    } else if (strcmp(start, "PPDLC-6J3N-4W9P-2Z8T-GOLDJELY") == 0) {
         if (!g_app.has_permit) {
             append_log("ERROR: Enter a base game permit code before applying a DLC code.");
             MessageBoxA(g_app.hwnd, "Please enter a valid game permit code first.", "Empathy Launcher", MB_ICONWARNING | MB_OK);
