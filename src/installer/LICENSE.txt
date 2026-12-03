@@ -1,0 +1,19 @@
+HANDSOME JELLY BROS (Empathy 2D Engine)
+=======================================
+
+Welcome to Handsome Jelly Bros — a cartoony, bouncy 2D sprite platformer
+powered by the custom Empathy 2D Engine.
+
+Controls:
+  - Move:       Left/Right Arrow Keys or A / D
+  - Jump:       Space, W, or Up Arrow
+  - Restart:    R
+  - Mute Audio: M
+  - Exit:       Esc
+
+Auto-Updater:
+  - Launch via EmpathyUpdater.exe (or the Start Menu / Desktop shortcut)
+    to check for updates, verify SHA-256 signatures, and start the game.
+  - Edit updater.cfg to point update_url at your own release feed.
+
+Enjoy stomping Empathy!

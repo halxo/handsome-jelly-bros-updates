@@ -1,0 +1,113 @@
+#ifndef EMPATHY_ENGINE_H
+#define EMPATHY_ENGINE_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define EMP_ENGINE_NAME    "Empathy 2D Engine"
+#define EMP_ENGINE_VERSION "1.0.0"
+
+typedef struct EmpSprite {
+    int w;
+    int h;
+    uint32_t *pixels; /* 0xAARRGGBB (little-endian BGRA) */
+} EmpSprite;
+
+typedef struct EmpInput {
+    bool left;
+    bool right;
+    bool jump;
+    bool left_pressed;
+    bool right_pressed;
+    bool jump_pressed;
+    bool enter_pressed;
+    bool restart_pressed;
+    bool mute_pressed;
+    bool golden_pressed;
+    bool boss_rush_pressed;
+    bool escape_pressed;
+} EmpInput;
+
+typedef struct EmpSpring {
+    float val;
+    float vel;
+} EmpSpring;
+
+typedef enum EmpSfxId {
+    EMP_SFX_JUMP = 0,
+    EMP_SFX_BOING,
+    EMP_SFX_LAND,
+    EMP_SFX_COIN,
+    EMP_SFX_SQUISH,
+    EMP_SFX_BONK,
+    EMP_SFX_STAR,
+    EMP_SFX_HURT,
+    EMP_SFX_WIN,
+    EMP_SFX_COUNT
+} EmpSfxId;
+
+typedef struct EmpEngine {
+    int width;
+    int height;
+    uint32_t *framebuffer; /* width * height, 0xAARRGGBB */
+    float cam_x;
+    float cam_y;
+    float time;
+    bool running;
+    bool muted;
+    EmpInput input;
+    char base_dir[512];
+} EmpEngine;
+
+typedef struct EmpCallbacks {
+    bool (*on_init)(EmpEngine *eng, void *user);
+    void (*on_update)(EmpEngine *eng, float dt, void *user);
+    void (*on_render)(EmpEngine *eng, void *user);
+    void (*on_shutdown)(EmpEngine *eng, void *user);
+} EmpCallbacks;
+
+/* Asset Loading (32-bit RGBA TGA Sprites) */
+bool emp_load_sprite(const EmpEngine *eng, const char *rel_path, EmpSprite *out);
+void emp_free_sprite(EmpSprite *spr);
+
+/* 2D Sprite Renderer */
+void emp_clear_gradient(EmpEngine *eng, uint32_t top_argb, uint32_t bot_argb);
+void emp_draw_rect_alpha(EmpEngine *eng, int x, int y, int w, int h, uint32_t argb);
+void emp_draw_sprite(EmpEngine *eng, const EmpSprite *spr, float x, float y, bool flip_x);
+void emp_draw_sprite_world(EmpEngine *eng, const EmpSprite *spr, float wx, float wy, bool flip_x);
+void emp_draw_sprite_scaled_world(
+    EmpEngine *eng, const EmpSprite *spr,
+    float world_cx, float world_bottom_y,
+    float scale_x, float scale_y,
+    bool flip_x, uint8_t alpha
+);
+void emp_draw_sprite_tiled_world(
+    EmpEngine *eng, const EmpSprite *spr,
+    float wx, float wy, float w, float h
+);
+void emp_draw_text(
+    EmpEngine *eng, const EmpSprite *font_atlas,
+    const char *text, int x, int y, int scale
+);
+void emp_draw_text_centered(
+    EmpEngine *eng, const EmpSprite *font_atlas,
+    const char *text, int cx, int y, int scale
+);
+
+/* Physics & Math Utilities */
+void emp_spring_step(EmpSpring *s, float target, float stiffness, float damping, float dt);
+bool emp_aabb_overlap(float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh);
+
+/* Audio (implemented by platform backend) */
+void emp_audio_init(void);
+void emp_audio_shutdown(void);
+void emp_play_sfx(EmpEngine *eng, EmpSfxId id);
+
+/* Framebuffer Export (for headless testing & screenshots) */
+bool emp_save_framebuffer_tga(const EmpEngine *eng, const char *path);
+
+/* Platform Main Loop */
+int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbacks cb, void *user);
+
+#endif /* EMPATHY_ENGINE_H */

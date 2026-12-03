@@ -1,8 +1,8 @@
 {
   "game": "Handsome Jelly Bros",
   "engine": "Empathy 2D Engine",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "download_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/HandsomeJellyBros.exe",
-  "sha256": "d833074d6b6c62428754caa419b36efe795018e3a09a6079ef5d3b937922adae",
-  "notes": "Built-in Pickle Paper Permit gate in installer + launcher, plus DLC code redemption!"
+  "sha256": "b42c2a9b8280b49fbf7642f049566c3fd21c5a67a31b5c575784e8d701b3fca4",
+  "notes": "DLC Golden Jelly Skin (G), Boss Rush (B), Save Progress & Level Select!"
 }
