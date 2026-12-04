@@ -2313,7 +2313,7 @@ static void game_render(EmpEngine *eng, void *user) {
     }
     int coin_x = g->coop_mode ? 156 : 116;
     emp_draw_sprite(eng, &s->coin[0], (float)coin_x, 8.0f, false);
-    char buf[96];
+    char buf[160];
     snprintf(buf, sizeof(buf), "X%02d", g->coins_collected);
     emp_draw_text(eng, &s->font_atlas, buf, coin_x + 32, 14, 1);
 

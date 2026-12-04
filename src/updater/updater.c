@@ -124,7 +124,7 @@ typedef struct {
     char remote_ver[64];
     char download_url[512];
     char sprites_base_url[512];
-    char manifest_json[8192];
+    char manifest_json[16384];
     char remote_sha256[128];
     char release_notes[512];
     bool update_available;
@@ -376,17 +376,28 @@ static bool http_fetch_memory(const char *url, char *out, size_t max_len) {
     return total > 0;
 }
 
-static bool http_download_file(const char *url, const char *dest_path, char out_sha256[65]) {
-    HINTERNET hNet = InternetOpenA("EmpathyUpdater/1.0", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
-    if (!hNet) return false;
+static void pump_ui_messages(void) {
+    MSG msg;
+    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+}
 
+static bool http_download_with_session(HINTERNET hNet, const char *url, const char *dest_path, char out_sha256[65], bool update_progress) {
+    if (!hNet || !url || !dest_path) return false;
     DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE;
     if (strncmp(url, "https://", 8) == 0) flags |= INTERNET_FLAG_SECURE;
 
     HINTERNET hUrl = InternetOpenUrlA(hNet, url, NULL, 0, flags, 0);
-    if (!hUrl) {
-        InternetCloseHandle(hNet);
-        return false;
+    if (!hUrl) return false;
+
+    DWORD status = 0, st_sz = sizeof(status);
+    if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &st_sz, NULL)) {
+        if (status != 200) {
+            InternetCloseHandle(hUrl);
+            return false;
+        }
     }
 
     DWORD content_len = 0, cl_sz = sizeof(content_len);
@@ -395,7 +406,6 @@ static bool http_download_file(const char *url, const char *dest_path, char out_
     FILE *f = fopen(dest_path, "wb");
     if (!f) {
         InternetCloseHandle(hUrl);
-        InternetCloseHandle(hNet);
         return false;
     }
 
@@ -408,19 +418,30 @@ static bool http_download_file(const char *url, const char *dest_path, char out_
         fwrite(buf, 1, read, f);
         sha256_update(&sha, buf, read);
         downloaded += read;
-        if (content_len > 0 && g_app.hProgress) {
+        if (update_progress && content_len > 0 && g_app.hProgress) {
             int pct = (int)(((uint64_t)downloaded * 100ULL) / (uint64_t)content_len);
             SendMessageA(g_app.hProgress, PBM_SETPOS, (WPARAM)pct, 0);
         }
+        pump_ui_messages();
     }
     fclose(f);
     InternetCloseHandle(hUrl);
-    InternetCloseHandle(hNet);
 
     if (downloaded == 0) return false;
     sha256_final_hex(&sha, out_sha256);
-    if (g_app.hProgress) SendMessageA(g_app.hProgress, PBM_SETPOS, 100, 0);
+    if (update_progress && g_app.hProgress) SendMessageA(g_app.hProgress, PBM_SETPOS, 100, 0);
     return true;
+}
+
+static bool http_download_file(const char *url, const char *dest_path, char out_sha256[65]) {
+    HINTERNET hNet = InternetOpenA("EmpathyUpdater/1.0", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (!hNet) return false;
+    DWORD timeout = 8000;
+    InternetSetOptionA(hNet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
+    InternetSetOptionA(hNet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
+    bool ok = http_download_with_session(hNet, url, dest_path, out_sha256, true);
+    InternetCloseHandle(hNet);
+    return ok;
 }
 
 static void refresh_version_label(void) {
@@ -500,8 +521,24 @@ static void sync_sprites_from_manifest(void) {
     CreateDirectoryA(dir_assets, NULL);
     CreateDirectoryA(dir_sprites, NULL);
 
+    HINTERNET hNet = InternetOpenA("EmpathyUpdater/1.0", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (!hNet) {
+        append_log("Warning: Could not open WinINet session for sprite sync.");
+        return;
+    }
+    DWORD timeout = 6000;
+    InternetSetOptionA(hNet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
+    InternetSetOptionA(hNet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
+
+    int total_sprites = 0;
+    for (const char *c = arr + 1; c < end; c++) {
+        if (*c == '"') total_sprites++;
+    }
+    total_sprites /= 2;
+    if (total_sprites < 1) total_sprites = 1;
+
     append_log("Syncing 2D sprites from GitHub...");
-    int synced = 0;
+    int synced = 0, idx = 0;
     const char *p = arr + 1;
     while (p < end) {
         const char *q1 = strchr(p, '"');
@@ -515,14 +552,21 @@ static void sync_sprites_from_manifest(void) {
             name[len] = '\0';
             snprintf(url, sizeof(url), "%s/%s", g_app.sprites_base_url, name);
             snprintf(dst, sizeof(dst), "%s\\%s", dir_sprites, name);
-            if (http_download_file(url, dst, dummy_sha)) {
+            if (http_download_with_session(hNet, url, dst, dummy_sha, false)) {
                 synced++;
             }
+            idx++;
+            if (g_app.hProgress) {
+                SendMessageA(g_app.hProgress, PBM_SETPOS, (WPARAM)((idx * 100) / total_sprites), 0);
+            }
+            pump_ui_messages();
         }
         p = q2 + 1;
     }
+    InternetCloseHandle(hNet);
+    if (g_app.hProgress) SendMessageA(g_app.hProgress, PBM_SETPOS, 100, 0);
     char smsg[128];
-    snprintf(smsg, sizeof(smsg), "Synced %d 2D sprite assets!", synced);
+    snprintf(smsg, sizeof(smsg), "Synced %d/%d 2D sprite assets!", synced, total_sprites);
     append_log(smsg);
 }
 
