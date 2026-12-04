@@ -17,7 +17,7 @@ game: build sprites
 	$(MINGW_WINDRES) game/game.rc -O coff -o build/game_res.o
 	$(MINGW_CC) $(CFLAGS_WIN) -mwindows \
 		engine/empathy_core.c engine/empathy_win32.c game/main.c build/game_res.o \
-		-o build/HandsomeJellyBros.exe -lgdi32 -luser32 -lwinmm -lm -static-libgcc
+		-o build/HandsomeJellyBros.exe -lgdi32 -luser32 -lwinmm -lwininet -lm -static-libgcc
 
 updater: build sprites
 	$(MINGW_WINDRES) updater/updater.rc -O coff -o build/updater_res.o

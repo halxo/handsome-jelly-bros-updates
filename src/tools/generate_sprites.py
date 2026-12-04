@@ -547,6 +547,56 @@ def make_v2_sprites():
     print("Generated v2.0.0 Co-op, Powerup, Platform, Pipe, Trophy, Map & Weather sprites")
 
 
+def make_v2_1_sprites():
+    # 1. Flying Empathy Drone (48x44)
+    for frame in (0, 1):
+        dr = Image.new("RGBA", (48, 44), (0, 0, 0, 0))
+        d = ImageDraw.Draw(dr)
+        wing_y = 6 if frame == 0 else 14
+        d.polygon([(14, 18), (2, wing_y), (10, 24)], fill=(224, 242, 254, 240), outline=(56, 189, 248, 255))
+        d.polygon([(34, 18), (46, wing_y), (38, 24)], fill=(224, 242, 254, 240), outline=(56, 189, 248, 255))
+        d.ellipse((10, 10, 38, 38), fill=(168, 85, 247, 255), outline=(88, 28, 135, 255), width=3)
+        d.ellipse((17, 18, 23, 24), fill=(255, 255, 255, 255))
+        d.ellipse((25, 18, 31, 24), fill=(255, 255, 255, 255))
+        d.ellipse((19, 20, 22, 23), fill=(15, 23, 42, 255))
+        d.ellipse((27, 20, 30, 23), fill=(15, 23, 42, 255))
+        save_tga(dr, f"empathy_drone{frame + 1}.tga")
+
+    # 2. Lava Slime (46x46)
+    for frame in (0, 1):
+        lv = Image.new("RGBA", (46, 46), (0, 0, 0, 0))
+        d = ImageDraw.Draw(lv)
+        top_off = 3 if frame == 1 else 0
+        d.rounded_rectangle((3, 10 + top_off, 43, 44), radius=14, fill=(249, 115, 22, 255), outline=(154, 52, 18, 255), width=3)
+        d.ellipse((10, 14 + top_off, 24, 22 + top_off), fill=(254, 215, 170, 200))
+        d.ellipse((14, 23 + top_off, 21, 30 + top_off), fill=(254, 240, 138, 255))
+        d.ellipse((25, 23 + top_off, 32, 30 + top_off), fill=(254, 240, 138, 255))
+        save_tga(lv, f"empathy_lava{frame + 1}.tga")
+
+    # 3. Shielded Empathy Knight (48x50)
+    for frame in (0, 1):
+        sh = Image.new("RGBA", (48, 50), (0, 0, 0, 0))
+        d = ImageDraw.Draw(sh)
+        top_off = 2 if frame == 1 else 0
+        d.rounded_rectangle((6, 10 + top_off, 40, 48), radius=12, fill=(100, 116, 139, 255), outline=(30, 41, 59, 255), width=3)
+        # Front golden shield
+        d.rounded_rectangle((32, 14 + top_off, 46, 46), radius=5, fill=(250, 204, 21, 255), outline=(146, 64, 14, 255), width=2)
+        d.ellipse((14, 20 + top_off, 20, 26 + top_off), fill=(255, 255, 255, 255))
+        d.ellipse((22, 20 + top_off, 28, 26 + top_off), fill=(255, 255, 255, 255))
+        d.ellipse((16, 22 + top_off, 19, 25 + top_off), fill=(15, 23, 42, 255))
+        d.ellipse((24, 22 + top_off, 27, 25 + top_off), fill=(15, 23, 42, 255))
+        save_tga(sh, f"empathy_shield{frame + 1}.tga")
+
+    # 4. Coin Magnet Icon (32x32)
+    mg = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    d = ImageDraw.Draw(mg)
+    d.arc((5, 5, 27, 27), start=180, end=360, fill=(239, 68, 68, 255), width=6)
+    d.rectangle((5, 16, 11, 26), fill=(226, 232, 240, 255), outline=(51, 65, 85, 255), width=1)
+    d.rectangle((21, 16, 27, 26), fill=(226, 232, 240, 255), outline=(51, 65, 85, 255), width=1)
+    save_tga(mg, "magnet_powerup.tga")
+    print("Generated v2.1.0 Drone, Lava, Shield Knight, and Magnet sprites")
+
+
 if __name__ == "__main__":
     make_hero_sprites()
     make_empathy_sprites()
@@ -555,4 +605,5 @@ if __name__ == "__main__":
     make_world_and_hud_sprites()
     make_extra_sprites()
     make_v2_sprites()
+    make_v2_1_sprites()
     print(f"Done! All 2D sprites written to {OUT_DIR}")

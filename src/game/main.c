@@ -40,7 +40,10 @@ typedef enum EnemyType {
     ENEMY_PATROL = 0,
     ENEMY_HOPPER,
     ENEMY_BOSS,
-    ENEMY_SPIKY
+    ENEMY_SPIKY,
+    ENEMY_DRONE,
+    ENEMY_LAVA,
+    ENEMY_SHIELD
 } EnemyType;
 
 typedef enum GameMode {
@@ -55,7 +58,11 @@ typedef enum GameMode {
     MODE_PAUSED,
     MODE_WORLD_MAP,
     MODE_EDITOR,
-    MODE_TROPHIES
+    MODE_TROPHIES,
+    MODE_SHOP,
+    MODE_COMMUNITY,
+    MODE_CONTROLS,
+    MODE_KEYBINDS
 } GameMode;
 
 #define TOTAL_MEGA_LEVELS 2500
@@ -150,7 +157,7 @@ typedef struct Player {
 typedef struct SpriteBank {
     EmpSprite hero_idle, hero_run1, hero_run2, hero_jump, hero_star, hero_shades;
     EmpSprite p2_idle, p2_run1, p2_run2, p2_jump, p2_bubble;
-    EmpSprite emp_patrol[2], emp_hopper[2], emp_boss[2], emp_spiky[2], emp_squished;
+    EmpSprite emp_patrol[2], emp_hopper[2], emp_boss[2], emp_spiky[2], emp_drone[2], emp_lava[2], emp_shield[2], emp_squished;
     EmpSprite badge_empathy, badge_boss;
     EmpSprite coin[4];
     EmpSprite tile[9];
@@ -159,13 +166,24 @@ typedef struct SpriteBank {
     EmpSprite heart_full, heart_empty;
     EmpSprite particle[4];
     EmpSprite jelly_shockwave, boot_powerup, checkpoint_off, checkpoint_on;
-    EmpSprite pickle_blaster, pickle_shot, wings_powerup, star_powerup;
+    EmpSprite pickle_blaster, pickle_shot, wings_powerup, star_powerup, magnet_powerup;
     EmpSprite warp_pipe, trophy_gold, map_node, map_node_done, weather_flake;
     EmpSprite font_atlas;
     EmpSprite title_banner;
 } SpriteBank;
 
 #define MAX_SHOCKWAVES 16
+#define SHOP_MAGNET        (1u << 0)
+#define SHOP_EXTRA_HEART   (1u << 1)
+#define SHOP_TRIPLE_JUMP   (1u << 2)
+#define SHOP_RAPID_BLASTER (1u << 3)
+#define SHOP_GOLD_TRAIL    (1u << 4)
+
+typedef struct CommunityEntry {
+    char title[48];
+    char author[24];
+    char code[ED_COLS * ED_ROWS + 16];
+} CommunityEntry;
 
 typedef struct GameState {
     SpriteBank spr;
@@ -187,6 +205,14 @@ typedef struct GameState {
     int mega_selected;
     bool coop_mode;
     bool daily_mode;
+    bool boss_rush_mode;
+    int boss_rush_wave;
+    float boss_rush_timer;
+    bool in_sublevel;
+    float sub_return_x, sub_return_y;
+    int sub_return_idx;
+    int bank_coins;
+    uint32_t shop_flags;
     uint32_t trophies_mask;
     float credits_scroll;
     int64_t unlock_epoch;
@@ -198,9 +224,19 @@ typedef struct GameState {
     int pause_cursor;
     int world_cursor;
     int trophy_cursor;
+    int shop_cursor;
+    int comm_cursor;
+    int keybind_cursor;
+    int keybind_wait; /* -1 = none, 0..4 = rebinding */
+    GameMode prev_menu;
     char code_input[48];
     int code_len;
     char code_msg[80];
+
+    CommunityEntry comm_levels[4];
+    int comm_count;
+    bool comm_fetched;
+    char comm_status[64];
 
     int max_unlocked_level;
     int selected_level;
@@ -286,6 +322,11 @@ static void add_coin(GameState *g, float x, float y) {
     c->collected = false;
 }
 
+static bool ui_hit(const EmpEngine *eng, int x, int y, int w, int h) {
+    return eng->input.mouse_x >= x && eng->input.mouse_x < x + w &&
+           eng->input.mouse_y >= y && eng->input.mouse_y < y + h;
+}
+
 static void add_enemy(GameState *g, EnemyType type, float x, float y, float min_x, float max_x, float speed_mult) {
     if (g->enemy_count >= MAX_ENEMIES) return;
     Enemy *e = &g->enemies[g->enemy_count++];
@@ -301,6 +342,18 @@ static void add_enemy(GameState *g, EnemyType type, float x, float y, float min_
         e->w = 46; e->h = 46;
         e->vx = 78.0f * speed_mult;
         e->hp = 1; e->max_hp = 1;
+    } else if (type == ENEMY_DRONE) {
+        e->w = 48; e->h = 44;
+        e->vx = 105.0f * speed_mult;
+        e->hp = 1; e->max_hp = 1;
+    } else if (type == ENEMY_LAVA) {
+        e->w = 46; e->h = 46;
+        e->vx = 85.0f * speed_mult;
+        e->hp = 1; e->max_hp = 1;
+    } else if (type == ENEMY_SHIELD) {
+        e->w = 48; e->h = 50;
+        e->vx = 80.0f * speed_mult;
+        e->hp = 2; e->max_hp = 2;
     } else {
         e->w = 46; e->h = 46;
         e->vx = 95.0f * speed_mult;
@@ -483,9 +536,13 @@ static void load_level(GameState *g, EmpEngine *eng, int idx) {
         if (!make_bounce && !make_moving && pw >= 192.0f && s != segments / 2) {
             uint32_t er = (lvl_rng(&seed) + (uint32_t)idx);
             EnemyType et = ENEMY_PATROL;
-            if ((g->mega_mode || idx >= 2) && (er % 4 == 0)) et = ENEMY_SPIKY;
+            float ey = next_y - 46.0f;
+            if ((g->mega_mode || idx >= 1) && (er % 6 == 0)) { et = ENEMY_DRONE; ey = next_y - 120.0f; }
+            else if ((g->mega_mode || idx >= 3) && (er % 6 == 1)) { et = ENEMY_LAVA; }
+            else if ((g->mega_mode || idx >= 5) && (er % 6 == 2)) { et = ENEMY_SHIELD; ey = next_y - 50.0f; }
+            else if ((g->mega_mode || idx >= 2) && (er % 6 == 3)) et = ENEMY_SPIKY;
             else if (er % 3 == 0) et = ENEMY_HOPPER;
-            add_enemy(g, et, next_x + pw * 0.5f - 23.0f, next_y - 46.0f,
+            add_enemy(g, et, next_x + pw * 0.5f - 23.0f, ey,
                       next_x + 8.0f, next_x + pw - 8.0f, speed_mult);
         }
 
@@ -529,6 +586,113 @@ static void load_level(GameState *g, EmpEngine *eng, int idx) {
     p2->w = 48.0f; p2->h = 54.0f;
     p2->facing = 1;
     p2->sx.val = 1.0f; p2->sy.val = 1.0f;
+}
+
+static void load_sublevel(GameState *g, EmpEngine *eng) {
+    g->in_sublevel = true;
+    g->sub_return_x = g->player.x + 96.0f;
+    g->sub_return_y = g->player.y - 40.0f;
+    g->sub_return_idx = g->level_idx;
+
+    g->platform_count = 0; g->coin_count = 0; g->enemy_count = 0;
+    g->shockwave_count = 0; g->shot_count = 0; g->particle_count = 0; g->popup_count = 0;
+    g->has_checkpoint = false; g->boot_active = false;
+    g->sky_top = 0xFF0F172Au; g->sky_bot = 0xFF312E81u;
+    snprintf(g->level_name, sizeof(g->level_name), "SECRET UNDERGROUND COIN VAULT");
+    emp_set_music_track(2);
+
+    add_platform(g, 0.0f, 456.0f, 960.0f, 96.0f, TILE_BLUEBERRY, REWARD_NONE);
+    add_platform(g, 200.0f, 320.0f, 192.0f, 48.0f, TILE_QBLOCK, REWARD_BLASTER);
+    add_platform(g, 480.0f, 320.0f, 192.0f, 48.0f, TILE_QBLOCK, REWARD_STAR);
+    for (int i = 0; i < 18; i++) {
+        add_coin(g, 140.0f + (float)i * 40.0f, (i % 2 == 0) ? 408.0f : 260.0f);
+    }
+    g->has_pipe = true;
+    g->pipe_used = false;
+    g->pipe_x = 840.0f;
+    g->pipe_y = 456.0f - 80.0f;
+    g->flag_x = -500.0f; /* Exit via pipe */
+    g->level_width = 960.0f;
+
+    g->player.x = 64.0f; g->player.y = 380.0f; g->player.vx = 0.0f; g->player.vy = 0.0f;
+    g->p2.x = 32.0f; g->p2.y = 380.0f; g->p2.vx = 0.0f; g->p2.vy = 0.0f;
+    eng->cam_x = 0.0f; eng->cam_y = 0.0f;
+}
+
+static void load_boss_rush_wave(GameState *g, EmpEngine *eng, int wave) {
+    static const char *BNAMES[5] = {
+        "BOSS 1/5: HOPPER TITAN", "BOSS 2/5: SPIKY BARON", "BOSS 3/5: SHADOW JELLY",
+        "BOSS 4/5: PICKLE MECH", "BOSS 5/5: EMPATHY KING"
+    };
+    g->boss_rush_mode = true;
+    g->boss_rush_wave = wave;
+    g->platform_count = 0; g->coin_count = 0; g->enemy_count = 0;
+    g->shockwave_count = 0; g->shot_count = 0; g->particle_count = 0; g->popup_count = 0;
+    g->has_checkpoint = false; g->has_pipe = false; g->boot_active = false;
+    g->sky_top = 0xFF450A0Au; g->sky_bot = 0xFF991B1Bu;
+    snprintf(g->level_name, sizeof(g->level_name), "%s", BNAMES[wave % 5]);
+    emp_set_music_track(4);
+
+    add_platform(g, 0.0f, 456.0f, 960.0f, 96.0f, TILE_STRAWBERRY, REWARD_NONE);
+    add_platform(g, 160.0f, 340.0f, 144.0f, 32.0f, TILE_BOUNCE, REWARD_NONE);
+    add_platform(g, 656.0f, 340.0f, 144.0f, 32.0f, TILE_BOUNCE, REWARD_NONE);
+    g->boot_active = true; g->boot_x = 464.0f; g->boot_y = 300.0f; g->boot_type = REWARD_BLASTER;
+
+    add_enemy(g, ENEMY_BOSS, 620.0f, 456.0f - 88.0f, 120.0f, 840.0f, 1.15f + (float)wave * 0.15f);
+    if (g->enemy_count > 0) {
+        g->enemies[0].hp = 3 + wave;
+        g->enemies[0].max_hp = 3 + wave;
+    }
+    g->flag_x = -500.0f; /* Advances automatically when boss is defeated */
+    g->level_width = 960.0f;
+
+    g->player.x = 80.0f; g->player.y = 380.0f; g->player.vx = 0.0f; g->player.vy = 0.0f;
+    g->p2.x = 40.0f; g->p2.y = 380.0f; g->p2.vx = 0.0f; g->p2.vy = 0.0f;
+    eng->cam_x = 0.0f; eng->cam_y = 0.0f;
+}
+
+static void fetch_community_levels(GameState *g) {
+    /* Always seed 3 built-in featured levels first */
+    g->comm_count = 3;
+    snprintf(g->comm_levels[0].title, 48, "PICKLE SKYWAY");
+    snprintf(g->comm_levels[0].author, 24, "BY HALXO");
+    memset(g->comm_levels[0].code, 'A', ED_COLS * ED_ROWS);
+    memcpy(g->comm_levels[0].code, "HJB2:", 5);
+    for (int c = 0; c < 18; c++) g->comm_levels[0].code[5 + c * ED_ROWS + 10] = 'B';
+    g->comm_levels[0].code[5 + 6 * ED_ROWS + 9] = 'D';
+    g->comm_levels[0].code[5 + 10 * ED_ROWS + 7] = 'G';
+    g->comm_levels[0].code[5 + 16 * ED_ROWS + 10] = 'L';
+    g->comm_levels[0].code[5 + ED_COLS * ED_ROWS] = '\0';
+
+    snprintf(g->comm_levels[1].title, 48, "BOUNCE GAUNTLET");
+    snprintf(g->comm_levels[1].author, 24, "BY JELLYKING");
+    memcpy(g->comm_levels[1].code, g->comm_levels[0].code, sizeof(g->comm_levels[1].code));
+    g->comm_levels[1].code[5 + 4 * ED_ROWS + 9] = 'D';
+    g->comm_levels[1].code[5 + 8 * ED_ROWS + 9] = 'D';
+    g->comm_levels[1].code[5 + 12 * ED_ROWS + 8] = 'I';
+
+    snprintf(g->comm_levels[2].title, 48, "BLASTER ARENA");
+    snprintf(g->comm_levels[2].author, 24, "BY PICKLEBROS");
+    memcpy(g->comm_levels[2].code, g->comm_levels[0].code, sizeof(g->comm_levels[2].code));
+    g->comm_levels[2].code[5 + 3 * ED_ROWS + 9] = 'K';
+    g->comm_levels[2].code[5 + 9 * ED_ROWS + 9] = 'J';
+
+    char buf[4096];
+    if (emp_http_get("https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/community.json", buf, sizeof(buf))) {
+        snprintf(g->comm_status, sizeof(g->comm_status), "LIVE FROM GITHUB!");
+        const char *p = strstr(buf, "\"title\"");
+        if (p) {
+            const char *q1 = strchr(p + 7, '"');
+            const char *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+            if (q1 && q2 && (q2 - q1 - 1) > 0 && (q2 - q1 - 1) < 40) {
+                memcpy(g->comm_levels[0].title, q1 + 1, (size_t)(q2 - q1 - 1));
+                g->comm_levels[0].title[q2 - q1 - 1] = '\0';
+            }
+        }
+    } else {
+        snprintf(g->comm_status, sizeof(g->comm_status), "OFFLINE FEATURED PACK");
+    }
+    g->comm_fetched = true;
 }
 
 static void hurt_player_unit(GameState *g, EmpEngine *eng, Player *p, bool is_p2) {
@@ -600,6 +764,12 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_boss2.tga", &s->emp_boss[1]);
     if (!emp_load_sprite(eng, "assets/sprites/empathy_spiky1.tga", &s->emp_spiky[0])) clone_sprite_fb(&s->emp_spiky[0], &s->emp_patrol[0]);
     if (!emp_load_sprite(eng, "assets/sprites/empathy_spiky2.tga", &s->emp_spiky[1])) clone_sprite_fb(&s->emp_spiky[1], &s->emp_patrol[1]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_drone1.tga", &s->emp_drone[0])) clone_sprite_fb(&s->emp_drone[0], &s->emp_hopper[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_drone2.tga", &s->emp_drone[1])) clone_sprite_fb(&s->emp_drone[1], &s->emp_hopper[1]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_lava1.tga",  &s->emp_lava[0]))  clone_sprite_fb(&s->emp_lava[0], &s->emp_patrol[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_lava2.tga",  &s->emp_lava[1]))  clone_sprite_fb(&s->emp_lava[1], &s->emp_patrol[1]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_shield1.tga",&s->emp_shield[0]))clone_sprite_fb(&s->emp_shield[0], &s->emp_spiky[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_shield2.tga",&s->emp_shield[1]))clone_sprite_fb(&s->emp_shield[1], &s->emp_spiky[1]);
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_squished.tga", &s->emp_squished);
 
     ok &= emp_load_sprite(eng, "assets/sprites/badge_empathy.tga", &s->badge_empathy);
@@ -640,6 +810,7 @@ static bool game_init(EmpEngine *eng, void *user) {
     if (!emp_load_sprite(eng, "assets/sprites/pickle_shot.tga",     &s->pickle_shot))     clone_sprite_fb(&s->pickle_shot, &s->particle[0]);
     if (!emp_load_sprite(eng, "assets/sprites/wings_powerup.tga",   &s->wings_powerup))   clone_sprite_fb(&s->wings_powerup, &s->boot_powerup);
     if (!emp_load_sprite(eng, "assets/sprites/star_powerup.tga",    &s->star_powerup))    clone_sprite_fb(&s->star_powerup, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/magnet_powerup.tga",  &s->magnet_powerup))  clone_sprite_fb(&s->magnet_powerup, &s->coin[0]);
     if (!emp_load_sprite(eng, "assets/sprites/warp_pipe.tga",       &s->warp_pipe))       clone_sprite_fb(&s->warp_pipe, &s->tile[TILE_LIME]);
     if (!emp_load_sprite(eng, "assets/sprites/trophy_gold.tga",     &s->trophy_gold))     clone_sprite_fb(&s->trophy_gold, &s->coin[0]);
     if (!emp_load_sprite(eng, "assets/sprites/map_node.tga",        &s->map_node))        clone_sprite_fb(&s->map_node, &s->coin[0]);
@@ -657,6 +828,7 @@ static bool game_init(EmpEngine *eng, void *user) {
     g->max_unlocked_level = 0;
     g->selected_level = 0;
     g->best_score = 0;
+    g->keybind_wait = -1;
     snprintf(g->permit_code, sizeof(g->permit_code), "NONE");
     snprintf(g->permit_tier, sizeof(g->permit_tier), "STANDARD");
 
@@ -686,8 +858,8 @@ static bool game_init(EmpEngine *eng, void *user) {
         snprintf(ppath, sizeof(ppath), "%s/save.dat", eng->base_dir);
         FILE *sf = fopen(ppath, "r");
         if (sf) {
-            int max_lvl = 0, best = 0, mega_max = 0;
-            unsigned int tmask = 0;
+            int max_lvl = 0, best = 0, mega_max = 0, bcoins = 0;
+            unsigned int tmask = 0, sflags = 0;
             if (fscanf(sf, "%d %d %d %u", &max_lvl, &best, &mega_max, &tmask) >= 1) {
                 if (max_lvl >= 0 && max_lvl < TOTAL_LEVELS) g->max_unlocked_level = max_lvl;
                 if (best > 0) g->best_score = best;
@@ -697,6 +869,11 @@ static bool game_init(EmpEngine *eng, void *user) {
             for (int i = 0; i < TOTAL_LEVELS; i++) {
                 int st = 0;
                 if (fscanf(sf, "%d", &st) == 1) g->level_stars[i] = (uint8_t)st;
+            }
+            if (fscanf(sf, "%d %u %d %d %d %d %d", &bcoins, &sflags,
+                       &eng->key_left, &eng->key_right, &eng->key_jump, &eng->key_shoot, &eng->key_down) >= 2) {
+                if (bcoins >= 0) g->bank_coins = bcoins;
+                g->shop_flags = sflags;
             }
             fclose(sf);
         }
@@ -723,6 +900,9 @@ static void write_save(const GameState *g, const EmpEngine *eng) {
         for (int i = 0; i < TOTAL_LEVELS; i++) {
             fprintf(sf, "%d%c", (int)g->level_stars[i], (i % 20 == 19) ? '\n' : ' ');
         }
+        fprintf(sf, "\n%d %u %d %d %d %d %d\n",
+                g->bank_coins, g->shop_flags,
+                eng->key_left, eng->key_right, eng->key_jump, eng->key_shoot, eng->key_down);
         fclose(sf);
     }
 }
@@ -945,7 +1125,12 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             g->mode = MODE_PLAYING;
             return;
         }
-        if (g->mode == MODE_DLC_MENU || g->mode == MODE_WORLD_MAP || g->mode == MODE_TROPHIES) {
+        if (g->mode == MODE_CONTROLS || g->mode == MODE_KEYBINDS) {
+            g->keybind_wait = -1;
+            g->mode = (g->prev_menu == MODE_PAUSED) ? MODE_PAUSED : MODE_TITLE;
+            return;
+        }
+        if (g->mode == MODE_DLC_MENU || g->mode == MODE_WORLD_MAP || g->mode == MODE_TROPHIES || g->mode == MODE_SHOP || g->mode == MODE_COMMUNITY) {
             g->mode = MODE_TITLE;
             return;
         }
@@ -958,10 +1143,26 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         if (eng->input.right_pressed && g->world_cursor < g->max_unlocked_level) { g->world_cursor++; emp_play_sfx(eng, EMP_SFX_LAND); }
         if (eng->input.up_pressed && g->world_cursor >= 5) { g->world_cursor -= 5; emp_play_sfx(eng, EMP_SFX_LAND); }
         if (eng->input.down_pressed && g->world_cursor + 5 <= g->max_unlocked_level) { g->world_cursor += 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_TITLE; return; }
+            if (ui_hit(eng, 140, 224, 150, 28) && g->world_cursor >= 20) { g->world_cursor -= 20; emp_play_sfx(eng, EMP_SFX_LAND); return; }
+            if (ui_hit(eng, 670, 224, 150, 28) && g->world_cursor + 20 <= g->max_unlocked_level) { g->world_cursor += 20; emp_play_sfx(eng, EMP_SFX_LAND); return; }
+            int w = (g->world_cursor / 20) % 5;
+            for (int i = 0; i < 20; i++) {
+                int lvl = w * 20 + i;
+                int col = i % 5, row = i / 5;
+                int nx = 210 + col * 130, ny = 270 + row * 48;
+                if (ui_hit(eng, nx - 10, ny - 8, 110, 40) && lvl <= g->max_unlocked_level) {
+                    g->world_cursor = lvl;
+                    eng->input.enter_pressed = true;
+                }
+            }
+        }
         if (eng->input.enter_pressed || eng->input.jump_pressed) {
             g->selected_level = g->world_cursor;
-            g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false;
-            g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+            g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
+            g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+            g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
             g->speedrun_timer = 0.0f;
             load_level(g, eng, g->selected_level);
             g->mode = MODE_PLAYING;
@@ -969,14 +1170,145 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         return;
     }
 
+    if (g->mode == MODE_SHOP) {
+        static const int COSTS[5] = { 25, 40, 35, 50, 30 };
+        static const uint32_t FLAGS[5] = { SHOP_MAGNET, SHOP_EXTRA_HEART, SHOP_TRIPLE_JUMP, SHOP_RAPID_BLASTER, SHOP_GOLD_TRAIL };
+        if (eng->input.up_pressed) { g->shop_cursor = (g->shop_cursor + 4) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.down_pressed) { g->shop_cursor = (g->shop_cursor + 1) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        for (int i = 0; i < 5; i++) {
+            if (ui_hit(eng, 180, 264 + i * 36, 600, 30)) {
+                g->shop_cursor = i;
+                if (eng->input.mouse_left_pressed) eng->input.enter_pressed = true;
+            }
+        }
+        if (eng->input.mouse_left_pressed && ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_TITLE; return; }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            int idx = g->shop_cursor;
+            if (g->shop_flags & FLAGS[idx]) {
+                emp_play_sfx(eng, EMP_SFX_COIN);
+            } else if (g->bank_coins >= COSTS[idx]) {
+                g->bank_coins -= COSTS[idx];
+                g->shop_flags |= FLAGS[idx];
+                write_save(g, eng);
+                emp_play_sfx(eng, EMP_SFX_POWERUP);
+            } else {
+                emp_play_sfx(eng, EMP_SFX_HURT);
+            }
+        }
+        return;
+    }
+
+    if (g->mode == MODE_COMMUNITY) {
+        if (!g->comm_fetched) fetch_community_levels(g);
+        if (eng->input.up_pressed) { g->comm_cursor = (g->comm_cursor + 2) % 3; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.down_pressed) { g->comm_cursor = (g->comm_cursor + 1) % 3; emp_play_sfx(eng, EMP_SFX_LAND); }
+        for (int i = 0; i < g->comm_count; i++) {
+            if (ui_hit(eng, 180, 270 + i * 44, 600, 36)) {
+                g->comm_cursor = i;
+                if (eng->input.mouse_left_pressed) eng->input.enter_pressed = true;
+            }
+        }
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_TITLE; return; }
+            if (ui_hit(eng, 680, 224, 140, 26)) { fetch_community_levels(g); emp_play_sfx(eng, EMP_SFX_COIN); return; }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            const char *code = g->comm_levels[g->comm_cursor].code;
+            int idx = 5;
+            for (int c = 0; c < ED_COLS; c++) {
+                for (int r = 0; r < ED_ROWS; r++) {
+                    char ch = code[idx];
+                    if (!ch) break;
+                    int v = ch - 'A';
+                    g->editor_grid[c][r] = (uint8_t)((v >= 0 && v <= 11) ? v : 0);
+                    idx++;
+                }
+            }
+            g->ed_testing = true;
+            g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+            load_editor_level(g, eng);
+            snprintf(g->level_name, sizeof(g->level_name), "COMMUNITY: %.40s", g->comm_levels[g->comm_cursor].title);
+            g->mode = MODE_PLAYING;
+        }
+        return;
+    }
+
+    if (g->mode == MODE_CONTROLS) {
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 240, 434, 220, 28)) { g->keybind_wait = -1; g->mode = MODE_KEYBINDS; return; }
+            if (ui_hit(eng, 500, 434, 220, 28) || ui_hit(eng, 40, 470, 120, 30)) {
+                g->mode = (g->prev_menu == MODE_PAUSED) ? MODE_PAUSED : MODE_TITLE; return;
+            }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            g->mode = (g->prev_menu == MODE_PAUSED) ? MODE_PAUSED : MODE_TITLE;
+        }
+        return;
+    }
+
+    if (g->mode == MODE_KEYBINDS) {
+        if (g->keybind_wait >= 0 && eng->input.last_vk_pressed != 0) {
+            int vk = eng->input.last_vk_pressed;
+            if (g->keybind_wait == 0) eng->key_left = vk;
+            else if (g->keybind_wait == 1) eng->key_right = vk;
+            else if (g->keybind_wait == 2) eng->key_jump = vk;
+            else if (g->keybind_wait == 3) eng->key_shoot = vk;
+            else if (g->keybind_wait == 4) eng->key_down = vk;
+            g->keybind_wait = -1;
+            write_save(g, eng);
+            emp_play_sfx(eng, EMP_SFX_COIN);
+            return;
+        }
+        if (eng->input.up_pressed) { g->keybind_cursor = (g->keybind_cursor + 4) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.down_pressed) { g->keybind_cursor = (g->keybind_cursor + 1) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        for (int i = 0; i < 5; i++) {
+            if (ui_hit(eng, 220, 266 + i * 32, 520, 26)) {
+                g->keybind_cursor = i;
+                if (eng->input.mouse_left_pressed) g->keybind_wait = i;
+            }
+        }
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 220, 434, 220, 28)) {
+                eng->key_left = 0x25; eng->key_right = 0x27; eng->key_jump = 0x20; eng->key_shoot = 'F'; eng->key_down = 0x28;
+                write_save(g, eng);
+                emp_play_sfx(eng, EMP_SFX_POWERUP);
+                return;
+            }
+            if (ui_hit(eng, 520, 434, 220, 28) || ui_hit(eng, 40, 470, 120, 30)) {
+                g->mode = (g->prev_menu == MODE_PAUSED) ? MODE_PAUSED : MODE_TITLE;
+                return;
+            }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            g->keybind_wait = g->keybind_cursor;
+        }
+        return;
+    }
+
     if (g->mode == MODE_TROPHIES) {
-        if (eng->input.enter_pressed || eng->input.jump_pressed) g->mode = MODE_TITLE;
+        if (eng->input.enter_pressed || eng->input.jump_pressed || eng->input.mouse_left_pressed) g->mode = MODE_TITLE;
         return;
     }
 
     if (g->mode == MODE_PAUSED) {
-        if (eng->input.up_pressed) { g->pause_cursor = (g->pause_cursor + 4) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
-        if (eng->input.down_pressed) { g->pause_cursor = (g->pause_cursor + 1) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.up_pressed) { g->pause_cursor = (g->pause_cursor + 5) % 6; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.down_pressed) { g->pause_cursor = (g->pause_cursor + 1) % 6; emp_play_sfx(eng, EMP_SFX_LAND); }
+        for (int i = 0; i < 6; i++) {
+            if (ui_hit(eng, 260, 276 + i * 31, 440, 25)) {
+                g->pause_cursor = i;
+                if (eng->input.mouse_left_pressed) {
+                    if (i == 1) {
+                        if (eng->input.mouse_x < 480 && eng->music_vol > 0) eng->music_vol -= 10;
+                        else if (eng->input.mouse_x >= 480 && eng->music_vol < 100) eng->music_vol += 10;
+                    } else if (i == 2) {
+                        if (eng->input.mouse_x < 480 && eng->sfx_vol > 0) { eng->sfx_vol -= 10; emp_play_sfx(eng, EMP_SFX_COIN); }
+                        else if (eng->input.mouse_x >= 480 && eng->sfx_vol < 100) { eng->sfx_vol += 10; emp_play_sfx(eng, EMP_SFX_COIN); }
+                    } else {
+                        eng->input.enter_pressed = true;
+                    }
+                }
+            }
+        }
         if (g->pause_cursor == 1) {
             if (eng->input.left_pressed && eng->music_vol > 0) eng->music_vol -= 10;
             if (eng->input.right_pressed && eng->music_vol < 100) eng->music_vol += 10;
@@ -986,13 +1318,15 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         }
         if (eng->input.enter_pressed || eng->input.jump_pressed || eng->input.pause_pressed) {
             if (g->pause_cursor == 0) g->mode = MODE_PLAYING;
-            else if (g->pause_cursor == 3) {
+            else if (g->pause_cursor == 3) { g->prev_menu = MODE_PAUSED; g->mode = MODE_CONTROLS; }
+            else if (g->pause_cursor == 4) {
                 if (g->ed_testing) load_editor_level(g, eng);
+                else if (g->boss_rush_mode) load_boss_rush_wave(g, eng, g->boss_rush_wave);
                 else load_level(g, eng, g->level_idx);
                 g->mode = MODE_PLAYING;
             }
-            else if (g->pause_cursor == 4) {
-                g->mega_mode = false; g->endless_mode = false; g->daily_mode = false; g->ed_testing = false;
+            else if (g->pause_cursor == 5) {
+                g->mega_mode = false; g->endless_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
                 g->mode = MODE_TITLE;
             }
         }
@@ -1002,7 +1336,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
     if (g->mode == MODE_PERMIT_LOCKED) {
         if (g->unlock_epoch <= (int64_t)time(NULL)) {
             g->mode = MODE_TITLE;
-        } else if (eng->input.enter_pressed) {
+        } else if (eng->input.enter_pressed || eng->input.mouse_left_pressed) {
             g->code_len = 0; g->code_input[0] = '\0'; g->code_msg[0] = '\0';
             g->mode = MODE_REDEEM_MENU;
         }
@@ -1012,6 +1346,12 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
     if (g->mode == MODE_DLC_MENU) {
         if (eng->input.up_pressed) { g->dlc_cursor = (g->dlc_cursor + 5) % 6; emp_play_sfx(eng, EMP_SFX_LAND); }
         if (eng->input.down_pressed) { g->dlc_cursor = (g->dlc_cursor + 1) % 6; emp_play_sfx(eng, EMP_SFX_LAND); }
+        for (int i = 0; i < 6; i++) {
+            if (ui_hit(eng, 250, 294 + i * 29, 460, 24)) {
+                g->dlc_cursor = i;
+                if (eng->input.mouse_left_pressed) eng->input.enter_pressed = true;
+            }
+        }
         if (g->dlc_cursor == 4 && g->dlc_unlocked && g->mega_max_level > 0) {
             if (eng->input.left_pressed && g->mega_selected > 0) g->mega_selected--;
             if (eng->input.right_pressed && g->mega_selected < g->mega_max_level) g->mega_selected++;
@@ -1025,26 +1365,29 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
                 g->hero_skin = (g->hero_skin + 1) % 3;
                 emp_play_sfx(eng, EMP_SFX_STAR);
             } else if (g->dlc_cursor == 1) {
-                g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false;
-                g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
-                g->speedrun_timer = 0.0f;
-                load_level(g, eng, 9);
+                g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false; g->in_sublevel = false;
+                g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                g->boss_rush_timer = 0.0f;
+                load_boss_rush_wave(g, eng, 0);
                 g->mode = MODE_PLAYING;
                 emp_play_sfx(eng, EMP_SFX_STAR);
             } else if (g->dlc_cursor == 2) {
                 g->speedrun_mode = !g->speedrun_mode;
                 emp_play_sfx(eng, EMP_SFX_COIN);
             } else if (g->dlc_cursor == 3) {
-                g->endless_mode = true; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false;
+                g->endless_mode = true; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
                 g->endless_wave = 1;
-                g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
                 g->speedrun_timer = 0.0f;
                 load_level(g, eng, 0);
                 g->mode = MODE_PLAYING;
                 emp_play_sfx(eng, EMP_SFX_STAR);
             } else if (g->dlc_cursor == 4) {
-                g->mega_mode = true; g->endless_mode = false; g->daily_mode = false; g->ed_testing = false;
-                g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                g->mega_mode = true; g->endless_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
+                g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
                 g->speedrun_timer = 0.0f;
                 load_level(g, eng, g->mega_selected);
                 g->mode = MODE_PLAYING;
@@ -1057,8 +1400,30 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
     if (g->mode != MODE_PLAYING) {
         if (g->mode == MODE_VICTORY) g->credits_scroll += dt * 36.0f;
         if (g->mode == MODE_TITLE) {
-            if (eng->input.up_pressed) { g->menu_cursor = (g->menu_cursor + 7) % 8; emp_play_sfx(eng, EMP_SFX_LAND); }
-            if (eng->input.down_pressed) { g->menu_cursor = (g->menu_cursor + 1) % 8; emp_play_sfx(eng, EMP_SFX_LAND); }
+            if (eng->input.up_pressed) { g->menu_cursor = (g->menu_cursor + 9) % 10; emp_play_sfx(eng, EMP_SFX_LAND); }
+            if (eng->input.down_pressed) { g->menu_cursor = (g->menu_cursor + 1) % 10; emp_play_sfx(eng, EMP_SFX_LAND); }
+            for (int i = 0; i < 10; i++) {
+                int col = i / 5, row = i % 5;
+                int bx = (col == 0) ? 130 : 490;
+                int by = 266 + row * 40;
+                if (ui_hit(eng, bx, by, 340, 34)) {
+                    g->menu_cursor = i;
+                    if (eng->input.mouse_left_pressed) {
+                        if (i == 0 && eng->input.mouse_x < 168 && g->selected_level > 0) {
+                            g->selected_level--; load_level(g, eng, g->selected_level); return;
+                        }
+                        if (i == 0 && eng->input.mouse_x > 432 && g->selected_level < g->max_unlocked_level) {
+                            g->selected_level++; load_level(g, eng, g->selected_level); return;
+                        }
+                        eng->input.enter_pressed = true;
+                    }
+                }
+            }
+            if (eng->input.mouse_left_pressed && ui_hit(eng, 720, 54, 210, 30)) {
+                g->code_len = 0; g->code_input[0] = '\0'; g->code_msg[0] = '\0';
+                g->mode = MODE_REDEEM_MENU;
+                return;
+            }
             if (g->menu_cursor == 0 && g->max_unlocked_level > 0) {
                 if (eng->input.left_pressed && g->selected_level > 0) {
                     g->selected_level--;
@@ -1070,10 +1435,11 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
                 }
             }
             if (eng->input.enter_pressed || eng->input.jump_pressed) {
+                int extra_h = (g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0;
                 if (g->menu_cursor == 0 || g->menu_cursor == 1) {
                     g->coop_mode = (g->menu_cursor == 1);
-                    g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false;
-                    g->hearts = g->coop_mode ? 5 : 3;
+                    g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
+                    g->hearts = (g->coop_mode ? 5 : 3) + extra_h;
                     g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
                     g->speedrun_timer = 0.0f;
                     load_level(g, eng, g->selected_level);
@@ -1082,29 +1448,35 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
                     g->world_cursor = g->selected_level;
                     g->mode = MODE_WORLD_MAP;
                 } else if (g->menu_cursor == 3) {
+                    g->shop_cursor = 0;
+                    g->mode = MODE_SHOP;
+                } else if (g->menu_cursor == 4) {
+                    g->comm_cursor = 0;
+                    g->mode = MODE_COMMUNITY;
+                } else if (g->menu_cursor == 5) {
                     g->ed_msg[0] = '\0';
                     g->mode = MODE_EDITOR;
-                } else if (g->menu_cursor == 4) {
-                    g->daily_mode = true; g->coop_mode = false; g->endless_mode = false; g->mega_mode = false; g->ed_testing = false;
-                    g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                } else if (g->menu_cursor == 6) {
+                    g->daily_mode = true; g->coop_mode = false; g->endless_mode = false; g->mega_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
+                    g->hearts = 3 + extra_h; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
                     g->speedrun_timer = 0.0f;
                     load_level(g, eng, 0);
                     g->mode = MODE_PLAYING;
-                } else if (g->menu_cursor == 5) {
+                } else if (g->menu_cursor == 7) {
                     g->mode = MODE_TROPHIES;
-                } else if (g->menu_cursor == 6) {
+                } else if (g->menu_cursor == 8) {
+                    g->prev_menu = MODE_TITLE;
+                    g->mode = MODE_CONTROLS;
+                } else if (g->menu_cursor == 9) {
                     g->dlc_cursor = 0;
                     g->mode = MODE_DLC_MENU;
-                } else if (g->menu_cursor == 7) {
-                    g->code_len = 0; g->code_input[0] = '\0'; g->code_msg[0] = '\0';
-                    g->mode = MODE_REDEEM_MENU;
                 }
             }
             return;
         }
-        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+        if (eng->input.enter_pressed || eng->input.jump_pressed || eng->input.mouse_left_pressed) {
             if (g->mode == MODE_GAME_OVER || g->mode == MODE_VICTORY) {
-                g->hearts = g->coop_mode ? 5 : 3;
+                g->hearts = (g->coop_mode ? 5 : 3) + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
                 g->score = 0;
                 g->coins_collected = 0;
                 g->empathy_defeated = 0;
@@ -1112,6 +1484,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
                 g->credits_scroll = 0.0f;
                 if (g->endless_mode) g->endless_wave = 1;
                 if (g->ed_testing) load_editor_level(g, eng);
+                else if (g->boss_rush_mode) load_boss_rush_wave(g, eng, 0);
                 else load_level(g, eng, g->endless_mode ? 0 : g->level_idx);
                 g->mode = MODE_PLAYING;
             } else if (g->mode == MODE_LEVEL_CLEAR) {
@@ -1134,6 +1507,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
     }
 
     if (g->speedrun_mode) g->speedrun_timer += dt;
+    if (g->boss_rush_mode) g->boss_rush_timer += dt;
 
     /* DLC Perks: G = Cycle Skins (Classic / Golden / Shades), B = Boss Rush Warp */
     if (g->dlc_unlocked) {
@@ -1225,7 +1599,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         emp_spring_step(&p->sy, 1.0f, 230.0f, 14.0f, dt);
 
         if (in_shoot && p->has_blaster && p->shoot_cd <= 0.0f && g->shot_count < MAX_SHOTS) {
-            p->shoot_cd = 0.28f;
+            p->shoot_cd = (g->shop_flags & SHOP_RAPID_BLASTER) ? 0.12f : 0.28f;
             PickleShot *sh = &g->shots[g->shot_count++];
             sh->x = p->x + (p->facing > 0 ? p->w : -16.0f);
             sh->y = p->y + 20.0f;
@@ -1261,7 +1635,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             p->grounded = false;
             p->coyote = 0.0f;
             p->jump_buf = 0.0f;
-            p->air_jumps = p->has_boots ? 1 : 0;
+            p->air_jumps = p->has_boots ? ((g->shop_flags & SHOP_TRIPLE_JUMP) ? 2 : 1) : 0;
             p->sx.val = 0.74f; p->sy.val = 1.32f;
             emp_play_sfx(eng, EMP_SFX_JUMP);
             spawn_particles(g, p->x + p->w * 0.5f, p->y + p->h, 3, 6, 110.0f);
@@ -1421,17 +1795,27 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
 
     Player *p = &g->player;
 
-    /* Warp Pipe Shortcut */
+    /* Warp Pipe Sublevel Enter / Exit */
     if (g->has_pipe && !g->pipe_used && eng->input.down_pressed &&
         emp_aabb_overlap(p->x, p->y, p->w, p->h, g->pipe_x - 8.0f, g->pipe_y - 16.0f, 80.0f, 96.0f)) {
-        g->pipe_used = true;
-        p->x = fminf(g->flag_x - 240.0f, p->x + 560.0f);
-        p->y = 120.0f; p->vy = -200.0f;
-        g->coins_collected += 5;
-        g->score += 500;
         emp_play_sfx(eng, EMP_SFX_POWERUP);
-        add_popup(g, p->x + 24.0f, p->y - 10.0f, "WARP PIPE +5 COINS!");
         unlock_trophy(g, 6, "PIPE EXPLORER");
+        if (!g->in_sublevel) {
+            load_sublevel(g, eng);
+            add_popup(g, g->player.x + 24.0f, g->player.y - 14.0f, "SECRET COIN VAULT!");
+            return;
+        } else {
+            float rx = g->sub_return_x, ry = g->sub_return_y;
+            int ridx = g->sub_return_idx;
+            bool had_b = p->has_boots, had_bl = p->has_blaster;
+            g->in_sublevel = false;
+            load_level(g, eng, ridx);
+            g->pipe_used = true;
+            g->player.x = rx; g->player.y = ry;
+            g->player.has_boots = had_b; g->player.has_blaster = had_bl;
+            add_popup(g, g->player.x + 24.0f, g->player.y - 14.0f, "RETURNED TO STAGE!");
+            return;
+        }
     }
 
     /* Power-Up Item Pickup */
@@ -1448,7 +1832,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             add_popup(g, g->boot_x + 16.0f, g->boot_y - 10.0f, "JELLY STAR RUSH!");
         } else {
             p->has_boots = true;
-            p->air_jumps = 1;
+            p->air_jumps = (g->shop_flags & SHOP_TRIPLE_JUMP) ? 2 : 1;
             emp_play_sfx(eng, EMP_SFX_POWERUP);
             add_popup(g, g->boot_x + 16.0f, g->boot_y - 10.0f, "JET JELLY WINGS!");
         }
@@ -1464,7 +1848,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         spawn_particles(g, g->checkpoint_x + 16.0f, g->checkpoint_y + 20.0f, 0, 14, 180.0f);
     }
 
-    /* Coins (P1 or P2) */
+    /* Coins (P1 or P2) + Magnet */
     for (int pidx = 0; pidx < (g->coop_mode ? 2 : 1); pidx++) {
         Player *cp = (pidx == 0) ? &g->player : &g->p2;
         if (cp->in_bubble) continue;
@@ -1475,9 +1859,16 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             if (c->collected) continue;
             float dx = pcx - c->x;
             float dy = pcy - c->y;
-            if (dx * dx + dy * dy < 38.0f * 38.0f) {
+            float d2 = dx * dx + dy * dy;
+            if ((g->shop_flags & SHOP_MAGNET) && d2 < 180.0f * 180.0f && d2 > 1.0f) {
+                float d = sqrtf(d2);
+                c->x += (dx / d) * 280.0f * dt;
+                c->y += (dy / d) * 280.0f * dt;
+            }
+            if (d2 < 38.0f * 38.0f) {
                 c->collected = true;
                 g->coins_collected++;
+                g->bank_coins++;
                 g->score += 100;
                 emp_play_sfx(eng, EMP_SFX_COIN);
                 add_popup(g, c->x, c->y - 12.0f, "+100");
@@ -1508,6 +1899,17 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
                     g->score += (e->type == ENEMY_BOSS) ? 1000 : 200;
                     spawn_particles(g, e->x + e->w * 0.5f, e->y + e->h * 0.5f, 1, 14, 210.0f);
                     unlock_trophy(g, 3, "PICKLE SNIPER");
+                    if (g->boss_rush_mode && e->type == ENEMY_BOSS) {
+                        if (g->boss_rush_wave + 1 < 5) {
+                            load_boss_rush_wave(g, eng, g->boss_rush_wave + 1);
+                            return;
+                        } else {
+                            unlock_trophy(g, 2, "BOSS SLAYER");
+                            write_save(g, eng);
+                            g->mode = MODE_VICTORY; g->credits_scroll = 0.0f;
+                            return;
+                        }
+                    }
                 } else {
                     e->hurt_flash = 0.25f;
                 }
@@ -1531,7 +1933,9 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         if (e->x <= e->min_x) { e->x = e->min_x; e->vx = fabsf(e->vx); }
         if (e->x + e->w >= e->max_x) { e->x = e->max_x - e->w; e->vx = -fabsf(e->vx); }
 
-        if (e->type == ENEMY_HOPPER || e->type == ENEMY_BOSS) {
+        if (e->type == ENEMY_DRONE) {
+            e->y += sinf(e->phase * 0.7f) * 65.0f * dt;
+        } else if (e->type == ENEMY_HOPPER || e->type == ENEMY_BOSS) {
             e->vy += 1200.0f * dt;
             e->y += e->vy * dt;
             float gy = (e->type == ENEMY_BOSS)
@@ -1567,7 +1971,9 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             if (emp_aabb_overlap(ep->x + 4, ep->y + 4, ep->w - 8, ep->h - 4, e->x, e->y, e->w, e->h)) {
                 bool is_stomp = (ep->vy > 0.0f) && ((ep->y + ep->h - ep->vy * dt) <= e->y + e->h * 0.62f);
                 bool invincible_stomp = (ep->star > 0.0f || g->hero_skin == 1);
-                if (e->type == ENEMY_SPIKY && !invincible_stomp) {
+                bool shield_block = (e->type == ENEMY_SHIELD && !invincible_stomp && !is_stomp &&
+                                     ((e->vx > 0.0f && ep->x > e->x) || (e->vx < 0.0f && ep->x < e->x)));
+                if ((e->type == ENEMY_SPIKY || e->type == ENEMY_LAVA || shield_block) && !invincible_stomp) {
                     hurt_player_unit(g, eng, ep, pidx == 1);
                 } else if (invincible_stomp || is_stomp) {
                     e->hp--;
@@ -1583,7 +1989,18 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
                         if (e->type == ENEMY_BOSS) {
                             g->shake_timer = 0.35f; g->shake_mag = 9.0f;
                             g->coins_collected += 10;
+                            g->bank_coins += 10;
                             unlock_trophy(g, 2, "BOSS SLAYER");
+                            if (g->boss_rush_mode) {
+                                if (g->boss_rush_wave + 1 < 5) {
+                                    load_boss_rush_wave(g, eng, g->boss_rush_wave + 1);
+                                    return;
+                                } else {
+                                    write_save(g, eng);
+                                    g->mode = MODE_VICTORY; g->credits_scroll = 0.0f;
+                                    return;
+                                }
+                            }
                         }
                         char msg[40];
                         snprintf(msg, sizeof(msg), "EMPATHY SQUISHED +%d", pts);
@@ -1814,6 +2231,9 @@ static void game_render(EmpEngine *eng, void *user) {
         if (e->type == ENEMY_HOPPER) espr = &s->emp_hopper[ef];
         else if (e->type == ENEMY_BOSS) espr = &s->emp_boss[ef];
         else if (e->type == ENEMY_SPIKY) espr = &s->emp_spiky[ef];
+        else if (e->type == ENEMY_DRONE) espr = &s->emp_drone[ef];
+        else if (e->type == ENEMY_LAVA) espr = &s->emp_lava[ef];
+        else if (e->type == ENEMY_SHIELD) espr = &s->emp_shield[ef];
 
         float sx = 1.0f + sinf(e->phase) * 0.06f;
         float sy = 1.0f - sinf(e->phase) * 0.06f;
@@ -1915,7 +2335,7 @@ static void game_render(EmpEngine *eng, void *user) {
     if (g->mode != MODE_PLAYING) {
         emp_draw_rect_alpha(eng, 0, 44, VIEW_W, VIEW_H - 44, 0xAC0F172Au);
         emp_draw_sprite(eng, &s->title_banner, (VIEW_W - s->title_banner.w) * 0.5f, 52.0f, false);
-        if (g->mode != MODE_WORLD_MAP && g->mode != MODE_TROPHIES) {
+        if (g->mode != MODE_WORLD_MAP && g->mode != MODE_TROPHIES && g->mode != MODE_SHOP && g->mode != MODE_COMMUNITY && g->mode != MODE_CONTROLS && g->mode != MODE_KEYBINDS) {
             const EmpSprite *prev_spr = (g->hero_skin == 1) ? &s->hero_star : ((g->hero_skin == 2) ? &s->hero_shades : &s->hero_idle);
             emp_draw_sprite_scaled_world(eng, prev_spr, eng->cam_x + VIEW_W * 0.5f, 238.0f, 1.24f, 1.24f, false, 255);
         }
@@ -1930,43 +2350,52 @@ static void game_render(EmpEngine *eng, void *user) {
             snprintf(buf, sizeof(buf), "PERMIT LOCKED (%s) - %lldD %02lld:%02lld:%02lld",
                      g->permit_tier, (long long)d, (long long)h, (long long)m, (long long)sec);
             emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 310, 1);
-            emp_draw_text_centered(eng, &s->font_atlas, "PRESS ENTER TO REDEEM A NEW PERMIT OR DLC CODE", VIEW_W / 2, 356, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK OR PRESS ENTER TO REDEEM A CODE", VIEW_W / 2, 356, 1);
         } else if (g->mode == MODE_TITLE) {
-            snprintf(buf, sizeof(buf), "PERMIT: %s  |  DLC: %s  |  BEST: %05d",
-                     g->permit_tier, g->dlc_unlocked ? "ALL UNLOCKED" : "NONE", g->best_score);
-            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 246, 1);
+            /* Top-right clickable Redeem Code button */
+            bool r_hov = ui_hit(eng, 720, 54, 210, 30);
+            emp_draw_rect_alpha(eng, 720, 54, 210, 30, r_hov ? 0xE0EC4899u : 0xCC1E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "REDEEM CODE", 825, 61, 1);
+
+            snprintf(buf, sizeof(buf), "PERMIT: %s  |  BANK: %d COINS  |  BEST: %05d",
+                     g->permit_tier, g->bank_coins, g->best_score);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 240, 1);
 
             int tcount = 0;
             for (int b = 0; b < 12; b++) if (g->trophies_mask & (1u << b)) tcount++;
             char play_lbl[64], tr_lbl[48];
-            snprintf(play_lbl, sizeof(play_lbl), "PLAY 1P (LVL %d/%d)", g->selected_level + 1, g->max_unlocked_level + 1);
-            snprintf(tr_lbl, sizeof(tr_lbl), "TROPHIES (%d/12)", tcount);
-            const char *items[8] = {
+            snprintf(play_lbl, sizeof(play_lbl), "< PLAY 1P (LVL %d/%d) >", g->selected_level + 1, g->max_unlocked_level + 1);
+            snprintf(tr_lbl, sizeof(tr_lbl), "TROPHY HALL (%d/12)", tcount);
+            const char *items[10] = {
                 play_lbl,
-                "PLAY 2P CO-OP (WASD + IJKL)",
+                "PLAY 2P CO-OP",
                 "WORLD MAP (5 BIOMES)",
-                "LEVEL EDITOR (BUILD & SHARE)",
+                "PICKLE MARKET (SHOP)",
+                "COMMUNITY & RANKS",
+                "LEVEL EDITOR",
                 "DAILY CHALLENGE",
                 tr_lbl,
-                g->dlc_unlocked ? "DLC MANAGER (UNLOCKED!)" : "DLC MANAGER (LOCKED)",
-                "REDEEM PERMIT / DLC CODE"
+                "CONTROLS & KEYBINDS",
+                g->dlc_unlocked ? "DLC MANAGER (UNLOCKED)" : "DLC MANAGER (LOCKED)"
             };
-            for (int i = 0; i < 8; i++) {
-                int iy = 272 + i * 25;
-                if (i == g->menu_cursor) {
-                    emp_draw_rect_alpha(eng, VIEW_W / 2 - 220, iy - 3, 440, 22, 0xC0EC4899u);
-                    snprintf(buf, sizeof(buf), "> %s <", items[i]);
-                    emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy, 1);
-                } else {
-                    emp_draw_text_centered(eng, &s->font_atlas, items[i], VIEW_W / 2, iy, 1);
-                }
+            for (int i = 0; i < 10; i++) {
+                int col = i / 5, row = i % 5;
+                int bx = (col == 0) ? 130 : 490;
+                int by = 266 + row * 40;
+                bool sel = (i == g->menu_cursor);
+                emp_draw_rect_alpha(eng, bx, by, 340, 34, sel ? 0xD8EC4899u : 0xB01E293Bu);
+                emp_draw_text_centered(eng, &s->font_atlas, items[i], bx + 170, by + 9, 1);
             }
-            emp_draw_text_centered(eng, &s->font_atlas, "UP/DOWN: SELECT   LEFT/RIGHT: LEVEL   ENTER: CONFIRM", VIEW_W / 2, 480, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK ANY BUTTON OR USE ARROWS + ENTER", VIEW_W / 2, 478, 1);
         } else if (g->mode == MODE_WORLD_MAP) {
             static const char *WNAMES[5] = { "WORLD 1: BERRY MEADOW", "WORLD 2: MANGO CANYON", "WORLD 3: NEON MIDNIGHT", "WORLD 4: PICKLE FORTRESS", "WORLD 5: EMPATHY CITADEL" };
             int w = (g->world_cursor / 20) % 5;
-            snprintf(buf, sizeof(buf), "%s  (SELECTED: LVL %d)", WNAMES[w], g->world_cursor + 1);
-            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 232, 1);
+            emp_draw_rect_alpha(eng, 140, 224, 150, 28, ui_hit(eng, 140, 224, 150, 28) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "< PREV WORLD", 215, 230, 1);
+            emp_draw_rect_alpha(eng, 670, 224, 150, 28, ui_hit(eng, 670, 224, 150, 28) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "NEXT WORLD >", 745, 230, 1);
+            snprintf(buf, sizeof(buf), "%s (LVL %d)", WNAMES[w], g->world_cursor + 1);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 230, 1);
             for (int i = 0; i < 20; i++) {
                 int lvl = w * 20 + i;
                 int col = i % 5, row = i / 5;
@@ -1981,7 +2410,81 @@ static void game_render(EmpEngine *eng, void *user) {
                 snprintf(buf, sizeof(buf), "%d%s", lvl + 1, unlocked ? "" : "X");
                 emp_draw_text(eng, &s->font_atlas, buf, nx + 38, ny + 8, 1);
             }
-            emp_draw_text_centered(eng, &s->font_atlas, "ARROWS: MOVE NODE   ENTER: PLAY LEVEL   ESC: BACK", VIEW_W / 2, 476, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, ui_hit(eng, 40, 470, 120, 30) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK A LEVEL NODE TO PLAY!", VIEW_W / 2, 478, 1);
+        } else if (g->mode == MODE_SHOP) {
+            snprintf(buf, sizeof(buf), "PICKLE MARKET  |  YOUR BANK: %d COINS", g->bank_coins);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 228, 1);
+            static const char *SNAMES[5] = {
+                "COIN MAGNET (AUTO-PULL COINS) - 25C",
+                "EXTRA HEART (+1 MAX HEART) - 40C",
+                "TRIPLE-JUMP WINGS (+1 AIR JUMP) - 35C",
+                "RAPID PICKLE BLASTER (2X FIRE) - 50C",
+                "GOLDEN TRAIL PARTICLES - 30C"
+            };
+            static const uint32_t SFLAGS[5] = { SHOP_MAGNET, SHOP_EXTRA_HEART, SHOP_TRIPLE_JUMP, SHOP_RAPID_BLASTER, SHOP_GOLD_TRAIL };
+            for (int i = 0; i < 5; i++) {
+                int iy = 264 + i * 36;
+                bool owned = (g->shop_flags & SFLAGS[i]) != 0;
+                bool sel = (i == g->shop_cursor);
+                emp_draw_rect_alpha(eng, 180, iy, 600, 30, sel ? 0xD8EC4899u : 0xB01E293Bu);
+                snprintf(buf, sizeof(buf), "%s  [%s]", SNAMES[i], owned ? "OWNED" : "BUY");
+                emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy + 7, 1);
+            }
+            emp_draw_sprite(eng, &s->magnet_powerup, 136.0f, 264.0f, false);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, ui_hit(eng, 40, 470, 120, 30) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK ANY PERK TO BUY!", VIEW_W / 2, 478, 1);
+        } else if (g->mode == MODE_COMMUNITY) {
+            snprintf(buf, sizeof(buf), "COMMUNITY LEVELS  (%s)  |  BEST: %05d", g->comm_status, g->best_score);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, 410, 228, 1);
+            emp_draw_rect_alpha(eng, 680, 224, 140, 26, ui_hit(eng, 680, 224, 140, 26) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "REFRESH", 750, 229, 1);
+            for (int i = 0; i < g->comm_count; i++) {
+                int iy = 270 + i * 44;
+                bool sel = (i == g->comm_cursor);
+                emp_draw_rect_alpha(eng, 180, iy, 600, 36, sel ? 0xD8EC4899u : 0xB01E293Bu);
+                snprintf(buf, sizeof(buf), "%s  (%s)  [CLICK TO PLAY]", g->comm_levels[i].title, g->comm_levels[i].author);
+                emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy + 10, 1);
+            }
+            emp_draw_text_centered(eng, &s->font_atlas, "LEADERBOARD: #1 HALXO (98500)  #2 JELLYKING (74200)", VIEW_W / 2, 422, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, ui_hit(eng, 40, 470, 120, 30) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_CONTROLS) {
+            emp_draw_text_centered(eng, &s->font_atlas, "CONTROLS & POWER-UP GUIDE", VIEW_W / 2, 224, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "P1: MOVE (ARROWS/WASD)  JUMP (SPACE)  BLASTER (F)  PIPE (DOWN)", VIEW_W / 2, 262, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "P2 CO-OP: MOVE (J/L)  JUMP (I)  BLASTER (R-SHIFT)  + GAMEPADS!", VIEW_W / 2, 294, 1);
+            emp_draw_sprite(eng, &s->pickle_blaster, 200.0f, 328.0f, false);
+            emp_draw_text(eng, &s->font_atlas, "BLASTER: SHOOT PICKLES", 242, 336, 1);
+            emp_draw_sprite(eng, &s->wings_powerup, 520.0f, 328.0f, false);
+            emp_draw_text(eng, &s->font_atlas, "WINGS: DOUBLE JUMP", 562, 336, 1);
+            emp_draw_sprite(eng, &s->warp_pipe, 200.0f, 366.0f, false);
+            emp_draw_text(eng, &s->font_atlas, "PIPE: PRESS DOWN FOR BONUS VAULT!", 276, 390, 1);
+
+            emp_draw_rect_alpha(eng, 240, 434, 220, 28, ui_hit(eng, 240, 434, 220, 28) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "REBIND KEYS", 350, 440, 1);
+            emp_draw_rect_alpha(eng, 500, 434, 220, 28, ui_hit(eng, 500, 434, 220, 28) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 610, 440, 1);
+        } else if (g->mode == MODE_KEYBINDS) {
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK AN ACTION THEN PRESS ANY KEY TO REBIND", VIEW_W / 2, 228, 1);
+            const char *klabels[5] = { "MOVE LEFT", "MOVE RIGHT", "JUMP", "PICKLE BLASTER", "PIPE / DOWN" };
+            int kvals[5] = { eng->key_left, eng->key_right, eng->key_jump, eng->key_shoot, eng->key_down };
+            for (int i = 0; i < 5; i++) {
+                int iy = 266 + i * 32;
+                bool sel = (i == g->keybind_cursor);
+                emp_draw_rect_alpha(eng, 220, iy, 520, 26, sel ? 0xD8EC4899u : 0xB01E293Bu);
+                if (g->keybind_wait == i) {
+                    snprintf(buf, sizeof(buf), "%s : [PRESS A KEY...]", klabels[i]);
+                } else {
+                    snprintf(buf, sizeof(buf), "%s : [VK 0x%02X]", klabels[i], kvals[i]);
+                }
+                emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy + 5, 1);
+            }
+            emp_draw_rect_alpha(eng, 220, 434, 220, 28, ui_hit(eng, 220, 434, 220, 28) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "RESET DEFAULTS", 330, 440, 1);
+            emp_draw_rect_alpha(eng, 520, 434, 220, 28, ui_hit(eng, 520, 434, 220, 28) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 630, 440, 1);
         } else if (g->mode == MODE_TROPHIES) {
             static const char *TNAMES[12] = {
                 "1. FIRST CLEAR", "2. COIN HOARDER (25)", "3. BOSS SLAYER", "4. PICKLE SNIPER",
@@ -1998,7 +2501,7 @@ static void game_render(EmpEngine *eng, void *user) {
                 snprintf(buf, sizeof(buf), "%s %s", TNAMES[i], got ? "[UNLOCKED]" : "[LOCKED]");
                 emp_draw_text(eng, &s->font_atlas, buf, tx + 38, ty, 1);
             }
-            emp_draw_text_centered(eng, &s->font_atlas, "PRESS ENTER OR ESC TO RETURN", VIEW_W / 2, 476, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK OR PRESS ENTER TO RETURN", VIEW_W / 2, 476, 1);
         } else if (g->mode == MODE_DLC_MENU) {
             emp_draw_text_centered(eng, &s->font_atlas,
                 g->dlc_unlocked ? "DLC MANAGER - ALL DLC ACTIVE!" : "DLC MANAGER - REDEEM A DLC CODE FIRST!",
@@ -2015,7 +2518,7 @@ static void game_render(EmpEngine *eng, void *user) {
             }
             const char *ditems[6] = {
                 skin_lbl,
-                g->dlc_unlocked ? "LAUNCH BOSS RUSH (LVL 10)" : "BOSS RUSH MODE: [LOCKED]",
+                g->dlc_unlocked ? "LAUNCH BOSS RUSH GAUNTLET (5 BOSSES)" : "BOSS RUSH GAUNTLET: [LOCKED]",
                 spd_lbl,
                 g->dlc_unlocked ? "LAUNCH ENDLESS MODE" : "ENDLESS MODE: [LOCKED]",
                 mega_lbl,
@@ -2031,30 +2534,31 @@ static void game_render(EmpEngine *eng, void *user) {
                     emp_draw_text_centered(eng, &s->font_atlas, ditems[i], VIEW_W / 2, iy, 1);
                 }
             }
-            emp_draw_text_centered(eng, &s->font_atlas, "L/R: SELECT MEGA LVL   ENTER/SPACE: LAUNCH   ESC: BACK", VIEW_W / 2, 476, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK ANY ITEM OR USE ARROWS + ENTER", VIEW_W / 2, 476, 1);
         } else if (g->mode == MODE_PAUSED) {
-            emp_draw_text_centered(eng, &s->font_atlas, "PAUSED", VIEW_W / 2, 268, 2);
+            emp_draw_text_centered(eng, &s->font_atlas, "PAUSED", VIEW_W / 2, 244, 2);
             char mus_lbl[64], sfx_lbl[64];
-            snprintf(mus_lbl, sizeof(mus_lbl), "MUSIC VOLUME: [%d%%]", eng->music_vol);
-            snprintf(sfx_lbl, sizeof(sfx_lbl), "SFX VOLUME: [%d%%]", eng->sfx_vol);
-            const char *pitems[5] = {
+            snprintf(mus_lbl, sizeof(mus_lbl), "-  MUSIC VOLUME: [%d%%]  +", eng->music_vol);
+            snprintf(sfx_lbl, sizeof(sfx_lbl), "-  SFX VOLUME: [%d%%]  +", eng->sfx_vol);
+            const char *pitems[6] = {
                 "RESUME GAME",
                 mus_lbl,
                 sfx_lbl,
+                "CONTROLS & KEYBINDS",
                 "RESTART LEVEL",
                 "QUIT TO MAIN MENU"
             };
-            for (int i = 0; i < 5; i++) {
-                int iy = 312 + i * 31;
+            for (int i = 0; i < 6; i++) {
+                int iy = 276 + i * 31;
                 if (i == g->pause_cursor) {
-                    emp_draw_rect_alpha(eng, VIEW_W / 2 - 220, iy - 4, 440, 25, 0xC0EC4899u);
-                    snprintf(buf, sizeof(buf), "> %s <", pitems[i]);
-                    emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy, 1);
+                    emp_draw_rect_alpha(eng, 260, iy, 440, 25, 0xC0EC4899u);
+                    emp_draw_text_centered(eng, &s->font_atlas, pitems[i], VIEW_W / 2, iy + 4, 1);
                 } else {
-                    emp_draw_text_centered(eng, &s->font_atlas, pitems[i], VIEW_W / 2, iy, 1);
+                    emp_draw_rect_alpha(eng, 260, iy, 440, 25, 0x801E293Bu);
+                    emp_draw_text_centered(eng, &s->font_atlas, pitems[i], VIEW_W / 2, iy + 4, 1);
                 }
             }
-            emp_draw_text_centered(eng, &s->font_atlas, "LEFT/RIGHT: VOLUME   ENTER: SELECT   P/ESC: RESUME", VIEW_W / 2, 476, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK ANY BUTTON   |   P/ESC: RESUME", VIEW_W / 2, 476, 1);
         } else if (g->mode == MODE_REDEEM_MENU) {
             emp_draw_text_centered(eng, &s->font_atlas, "ENTER PICKLE PAPER PERMIT OR DLC CODE:", VIEW_W / 2, 290, 1);
             emp_draw_rect_alpha(eng, VIEW_W / 2 - 230, 322, 460, 38, 0xE01E293Bu);
@@ -2070,16 +2574,16 @@ static void game_render(EmpEngine *eng, void *user) {
             else if (g->mega_mode) snprintf(buf, sizeof(buf), "MEGA LEVEL %d/%d CLEAR!", g->level_idx + 1, TOTAL_MEGA_LEVELS);
             else snprintf(buf, sizeof(buf), "LEVEL %d/%d CLEAR!", g->level_idx + 1, TOTAL_LEVELS);
             emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 344, 2);
-            emp_draw_text_centered(eng, &s->font_atlas, "PRESS SPACE OR ENTER FOR NEXT LEVEL", VIEW_W / 2, 410, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK OR PRESS ENTER FOR NEXT LEVEL", VIEW_W / 2, 410, 1);
         } else if (g->mode == MODE_GAME_OVER) {
             emp_draw_text_centered(eng, &s->font_atlas, "TOO MUCH EMPATHY! GAME OVER", VIEW_W / 2, 344, 2);
-            emp_draw_text_centered(eng, &s->font_atlas, "PRESS SPACE OR ENTER TO TRY AGAIN", VIEW_W / 2, 410, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, "CLICK OR PRESS ENTER TO TRY AGAIN", VIEW_W / 2, 410, 1);
         } else if (g->mode == MODE_VICTORY) {
             char score_line[96];
             snprintf(score_line, sizeof(score_line), "FINAL SCORE: %d   COINS: %d   EMPATHY: %d",
                      g->score, g->coins_collected, g->empathy_defeated);
             const char *credits[9] = {
-                g->mega_mode ? "2500 MEGA LEVELS COMPLETE!" : "100 LEVELS COMPLETE! KING OF JELLY!",
+                g->boss_rush_mode ? "BOSS RUSH GAUNTLET COMPLETE!" : (g->mega_mode ? "2500 MEGA LEVELS COMPLETE!" : "100 LEVELS COMPLETE! KING OF JELLY!"),
                 "EMPATHY KING DEFEATED!",
                 score_line,
                 "ENGINE: EMPATHY 2D ENGINE (C11)",
@@ -2087,7 +2591,7 @@ static void game_render(EmpEngine *eng, void *user) {
                 "PERMIT SYSTEM: PICKLE PAPER PORTAL",
                 "SPECIAL THANKS: ALL JELLY HEROES!",
                 "THANKS FOR PLAYING HANDSOME JELLY BROS!",
-                "PRESS SPACE OR ENTER TO PLAY AGAIN"
+                "CLICK OR PRESS ENTER TO PLAY AGAIN"
             };
             float base_y = 460.0f - g->credits_scroll;
             if (base_y < 140.0f) base_y = 140.0f;
@@ -2118,12 +2622,16 @@ static void game_shutdown(EmpEngine *eng, void *user) {
         emp_free_sprite(&s->emp_hopper[i]);
         emp_free_sprite(&s->emp_boss[i]);
         emp_free_sprite(&s->emp_spiky[i]);
+        emp_free_sprite(&s->emp_drone[i]);
+        emp_free_sprite(&s->emp_lava[i]);
+        emp_free_sprite(&s->emp_shield[i]);
         emp_free_sprite(&s->flag_banner[i]);
     }
     emp_free_sprite(&s->jelly_shockwave); emp_free_sprite(&s->boot_powerup);
     emp_free_sprite(&s->checkpoint_off); emp_free_sprite(&s->checkpoint_on);
     emp_free_sprite(&s->pickle_blaster); emp_free_sprite(&s->pickle_shot);
     emp_free_sprite(&s->wings_powerup); emp_free_sprite(&s->star_powerup);
+    emp_free_sprite(&s->magnet_powerup);
     emp_free_sprite(&s->warp_pipe); emp_free_sprite(&s->trophy_gold);
     emp_free_sprite(&s->map_node); emp_free_sprite(&s->map_node_done);
     emp_free_sprite(&s->weather_flake);

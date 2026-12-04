@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
+#include <wininet.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -300,6 +301,23 @@ bool emp_get_clipboard(char *out, int max_len) {
     return true;
 }
 
+bool emp_http_get(const char *url, char *out, int max_len) {
+    if (!url || !out || max_len <= 1) return false;
+    out[0] = '\0';
+    HINTERNET hNet = InternetOpenA("HandsomeJellyBros/2.1", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (!hNet) return false;
+    HINTERNET hUrl = InternetOpenUrlA(hNet, url, NULL, 0, INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE, 0);
+    if (!hUrl) { InternetCloseHandle(hNet); return false; }
+    DWORD total = 0, rd = 0;
+    while (total < (DWORD)(max_len - 1) && InternetReadFile(hUrl, out + total, (DWORD)(max_len - 1) - total, &rd) && rd > 0) {
+        total += rd;
+    }
+    out[total] = '\0';
+    InternetCloseHandle(hUrl);
+    InternetCloseHandle(hNet);
+    return total > 0;
+}
+
 static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CLOSE:
@@ -337,23 +355,24 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_KEYDOWN:
             if (g_eng) {
                 bool was_down = (lParam & (1 << 30)) != 0;
-                if (wParam == VK_LEFT || wParam == 'A') {
+                if (!was_down) g_eng->input.last_vk_pressed = (int)wParam;
+                if (wParam == VK_LEFT || wParam == 'A' || (g_eng->key_left && wParam == (WPARAM)g_eng->key_left)) {
                     if (!was_down) g_eng->input.left_pressed = true;
                     g_eng->input.left = true;
                 }
-                if (wParam == VK_RIGHT || wParam == 'D') {
+                if (wParam == VK_RIGHT || wParam == 'D' || (g_eng->key_right && wParam == (WPARAM)g_eng->key_right)) {
                     if (!was_down) g_eng->input.right_pressed = true;
                     g_eng->input.right = true;
                 }
-                if (wParam == VK_SPACE || wParam == VK_UP || wParam == 'W') {
+                if (wParam == VK_SPACE || wParam == VK_UP || wParam == 'W' || (g_eng->key_jump && wParam == (WPARAM)g_eng->key_jump)) {
                     if (!was_down) g_eng->input.jump_pressed = true;
                     g_eng->input.jump = true;
                 }
-                if (wParam == VK_DOWN || wParam == 'S') {
+                if (wParam == VK_DOWN || wParam == 'S' || (g_eng->key_down && wParam == (WPARAM)g_eng->key_down)) {
                     if (!was_down) g_eng->input.down_pressed = true;
                     g_eng->input.down = true;
                 }
-                if ((wParam == 'F' || wParam == VK_LSHIFT) && !was_down) g_eng->input.shoot_pressed = true;
+                if ((wParam == 'F' || wParam == VK_LSHIFT || (g_eng->key_shoot && wParam == (WPARAM)g_eng->key_shoot)) && !was_down) g_eng->input.shoot_pressed = true;
                 if (wParam == 'J') g_eng->input.p2_left = true;
                 if (wParam == 'L') g_eng->input.p2_right = true;
                 if (wParam == 'I') {
@@ -380,10 +399,10 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         case WM_KEYUP:
             if (g_eng) {
-                if (wParam == VK_LEFT || wParam == 'A')  g_eng->input.left = false;
-                if (wParam == VK_RIGHT || wParam == 'D') g_eng->input.right = false;
-                if (wParam == VK_SPACE || wParam == VK_UP || wParam == 'W') g_eng->input.jump = false;
-                if (wParam == VK_DOWN || wParam == 'S')  g_eng->input.down = false;
+                if (wParam == VK_LEFT || wParam == 'A' || (g_eng->key_left && wParam == (WPARAM)g_eng->key_left))  g_eng->input.left = false;
+                if (wParam == VK_RIGHT || wParam == 'D' || (g_eng->key_right && wParam == (WPARAM)g_eng->key_right)) g_eng->input.right = false;
+                if (wParam == VK_SPACE || wParam == VK_UP || wParam == 'W' || (g_eng->key_jump && wParam == (WPARAM)g_eng->key_jump)) g_eng->input.jump = false;
+                if (wParam == VK_DOWN || wParam == 'S' || (g_eng->key_down && wParam == (WPARAM)g_eng->key_down))  g_eng->input.down = false;
                 if (wParam == 'J') g_eng->input.p2_left = false;
                 if (wParam == 'L') g_eng->input.p2_right = false;
                 if (wParam == 'I') g_eng->input.p2_jump = false;
@@ -414,6 +433,11 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
     eng->running = true;
     eng->music_vol = 100;
     eng->sfx_vol = 100;
+    eng->key_left = VK_LEFT;
+    eng->key_right = VK_RIGHT;
+    eng->key_jump = VK_SPACE;
+    eng->key_shoot = 'F';
+    eng->key_down = VK_DOWN;
     eng->framebuffer = (uint32_t *)calloc((size_t)width * (size_t)height, sizeof(uint32_t));
     if (!eng->framebuffer) return 1;
 
@@ -496,6 +520,7 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
         eng->input.pause_pressed = false;
         eng->input.escape_pressed = false;
         eng->input.mouse_left_pressed = false;
+        eng->input.last_vk_pressed = 0;
         eng->input.typed_char = 0;
 
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {

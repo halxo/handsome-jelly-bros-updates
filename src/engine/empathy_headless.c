@@ -21,6 +21,10 @@ bool emp_get_clipboard(char *out, int max_len) {
     (void)out; (void)max_len;
     return false;
 }
+bool emp_http_get(const char *url, char *out, int max_len) {
+    (void)url; (void)out; (void)max_len;
+    return false;
+}
 
 int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbacks cb, void *user) {
     (void)title;
