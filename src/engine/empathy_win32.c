@@ -131,18 +131,21 @@ static void mix_audio_buffer(int16_t *out, int count) {
         return;
     }
 
+    int mvol = g_eng ? g_eng->music_vol : 100;
+    int svol = g_eng ? g_eng->sfx_vol : 100;
+
     EnterCriticalSection(&g_audio_cs);
     for (int i = 0; i < count; i++) {
         int32_t acc = 0;
-        if (g_music_pcm && g_music_len > 0) {
-            acc += g_music_pcm[g_music_pos];
+        if (g_music_pcm && g_music_len > 0 && mvol > 0) {
+            acc += (g_music_pcm[g_music_pos] * mvol) / 100;
             g_music_pos = (g_music_pos + 1) % g_music_len;
         }
         for (int v = 0; v < MAX_SFX_VOICES; v++) {
             if (!g_voices[v].active) continue;
             SfxClip *c = &g_sfx[g_voices[v].sfx_id];
             if (g_voices[v].pos < c->len) {
-                acc += c->samples[g_voices[v].pos++];
+                acc += (c->samples[g_voices[v].pos++] * svol) / 100;
             } else {
                 g_voices[v].active = false;
             }
@@ -274,6 +277,7 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (wParam == 'M' && !was_down)       g_eng->input.mute_pressed = true;
                 if (wParam == 'G' && !was_down)       g_eng->input.golden_pressed = true;
                 if (wParam == 'B' && !was_down)       g_eng->input.boss_rush_pressed = true;
+                if (wParam == 'P' && !was_down)       g_eng->input.pause_pressed = true;
                 if (wParam == VK_ESCAPE && !was_down) g_eng->input.escape_pressed = true;
             }
             return 0;
@@ -306,6 +310,8 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
     eng->width = width;
     eng->height = height;
     eng->running = true;
+    eng->music_vol = 100;
+    eng->sfx_vol = 100;
     eng->framebuffer = (uint32_t *)calloc((size_t)width * (size_t)height, sizeof(uint32_t));
     if (!eng->framebuffer) return 1;
 
@@ -380,6 +386,7 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
         eng->input.golden_pressed = false;
         eng->input.boss_rush_pressed = false;
         eng->input.backspace_pressed = false;
+        eng->input.pause_pressed = false;
         eng->input.escape_pressed = false;
         eng->input.typed_char = 0;
 

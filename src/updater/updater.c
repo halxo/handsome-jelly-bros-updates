@@ -123,6 +123,8 @@ typedef struct {
     char local_ver[64];
     char remote_ver[64];
     char download_url[512];
+    char sprites_base_url[512];
+    char manifest_json[8192];
     char remote_sha256[128];
     char release_notes[512];
     bool update_available;
@@ -440,8 +442,8 @@ static void do_check_updates(void) {
     snprintf(msg, sizeof(msg), "Checking GitHub feed: %s", g_app.update_url);
     append_log(msg);
 
-    char json[4096] = {0};
-    if (!http_fetch_memory(g_app.update_url, json, sizeof(json))) {
+    memset(g_app.manifest_json, 0, sizeof(g_app.manifest_json));
+    if (!http_fetch_memory(g_app.update_url, g_app.manifest_json, sizeof(g_app.manifest_json))) {
         SendMessageA(g_app.hProgress, PBM_SETPOS, 0, 0);
         append_log("GitHub update feed unreachable (offline mode).");
         refresh_version_label();
@@ -451,17 +453,19 @@ static void do_check_updates(void) {
     SendMessageA(g_app.hProgress, PBM_SETPOS, 60, 0);
     g_app.remote_ver[0] = '\0';
     g_app.download_url[0] = '\0';
+    g_app.sprites_base_url[0] = '\0';
     g_app.remote_sha256[0] = '\0';
     g_app.release_notes[0] = '\0';
 
-    if (!extract_json_str(json, "version", g_app.remote_ver, sizeof(g_app.remote_ver)) ||
-        !extract_json_str(json, "download_url", g_app.download_url, sizeof(g_app.download_url))) {
+    if (!extract_json_str(g_app.manifest_json, "version", g_app.remote_ver, sizeof(g_app.remote_ver)) ||
+        !extract_json_str(g_app.manifest_json, "download_url", g_app.download_url, sizeof(g_app.download_url))) {
         SendMessageA(g_app.hProgress, PBM_SETPOS, 0, 0);
         append_log("Manifest received but missing version/download_url fields.");
         return;
     }
-    extract_json_str(json, "sha256", g_app.remote_sha256, sizeof(g_app.remote_sha256));
-    extract_json_str(json, "notes", g_app.release_notes, sizeof(g_app.release_notes));
+    extract_json_str(g_app.manifest_json, "sprites_base_url", g_app.sprites_base_url, sizeof(g_app.sprites_base_url));
+    extract_json_str(g_app.manifest_json, "sha256", g_app.remote_sha256, sizeof(g_app.remote_sha256));
+    extract_json_str(g_app.manifest_json, "notes", g_app.release_notes, sizeof(g_app.release_notes));
 
     if (compare_semver(g_app.remote_ver, g_app.local_ver) > 0) {
         g_app.update_available = true;
@@ -479,6 +483,47 @@ static void do_check_updates(void) {
         append_log(msg);
     }
     refresh_version_label();
+}
+
+static void sync_sprites_from_manifest(void) {
+    if (!g_app.sprites_base_url[0]) return;
+    const char *arr = strstr(g_app.manifest_json, "\"sprites\"");
+    if (!arr) return;
+    arr = strchr(arr, '[');
+    if (!arr) return;
+    const char *end = strchr(arr, ']');
+    if (!end) return;
+
+    char dir_assets[600], dir_sprites[600];
+    snprintf(dir_assets, sizeof(dir_assets), "%s\\assets", g_app.base_dir);
+    snprintf(dir_sprites, sizeof(dir_sprites), "%s\\assets\\sprites", g_app.base_dir);
+    CreateDirectoryA(dir_assets, NULL);
+    CreateDirectoryA(dir_sprites, NULL);
+
+    append_log("Syncing 2D sprites from GitHub...");
+    int synced = 0;
+    const char *p = arr + 1;
+    while (p < end) {
+        const char *q1 = strchr(p, '"');
+        if (!q1 || q1 >= end) break;
+        const char *q2 = strchr(q1 + 1, '"');
+        if (!q2 || q2 >= end) break;
+        size_t len = (size_t)(q2 - q1 - 1);
+        if (len > 0 && len < 120) {
+            char name[128], url[700], dst[700], dummy_sha[65];
+            memcpy(name, q1 + 1, len);
+            name[len] = '\0';
+            snprintf(url, sizeof(url), "%s/%s", g_app.sprites_base_url, name);
+            snprintf(dst, sizeof(dst), "%s\\%s", dir_sprites, name);
+            if (http_download_file(url, dst, dummy_sha)) {
+                synced++;
+            }
+        }
+        p = q2 + 1;
+    }
+    char smsg[128];
+    snprintf(smsg, sizeof(smsg), "Synced %d 2D sprite assets!", synced);
+    append_log(smsg);
 }
 
 static void do_install_update(void) {
@@ -520,6 +565,8 @@ static void do_install_update(void) {
         EnableWindow(g_app.hBtnUpdate, TRUE);
         return;
     }
+
+    sync_sprites_from_manifest();
 
     FILE *vf = fopen(ver_path, "wb");
     if (vf) {

@@ -29,6 +29,7 @@ typedef struct EmpInput {
     bool golden_pressed;
     bool boss_rush_pressed;
     bool backspace_pressed;
+    bool pause_pressed;
     bool escape_pressed;
     char typed_char;
 } EmpInput;
@@ -60,6 +61,8 @@ typedef struct EmpEngine {
     float time;
     bool running;
     bool muted;
+    int music_vol; /* 0..100 */
+    int sfx_vol;   /* 0..100 */
     EmpInput input;
     char base_dir[512];
 } EmpEngine;
