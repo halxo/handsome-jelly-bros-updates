@@ -563,6 +563,17 @@ static float find_ground_y(const GameState *g, float cx, float bottom_y, float e
     return best - eh;
 }
 
+static void clone_sprite_fb(EmpSprite *out, const EmpSprite *fb) {
+    if (!fb || !fb->pixels) return;
+    size_t sz = (size_t)fb->w * (size_t)fb->h * sizeof(uint32_t);
+    out->pixels = (uint32_t *)malloc(sz);
+    if (out->pixels) {
+        out->w = fb->w;
+        out->h = fb->h;
+        memcpy(out->pixels, fb->pixels, sz);
+    }
+}
+
 static bool game_init(EmpEngine *eng, void *user) {
     GameState *g = (GameState *)user;
     memset(g, 0, sizeof(*g));
@@ -573,13 +584,13 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/hero_run1.tga", &s->hero_run1);
     ok &= emp_load_sprite(eng, "assets/sprites/hero_run2.tga", &s->hero_run2);
     ok &= emp_load_sprite(eng, "assets/sprites/hero_jump.tga", &s->hero_jump);
-    ok &= emp_load_sprite(eng, "assets/sprites/hero_star.tga", &s->hero_star);
-    ok &= emp_load_sprite(eng, "assets/sprites/hero_shades.tga", &s->hero_shades);
-    ok &= emp_load_sprite(eng, "assets/sprites/p2_idle.tga", &s->p2_idle);
-    ok &= emp_load_sprite(eng, "assets/sprites/p2_run1.tga", &s->p2_run1);
-    ok &= emp_load_sprite(eng, "assets/sprites/p2_run2.tga", &s->p2_run2);
-    ok &= emp_load_sprite(eng, "assets/sprites/p2_jump.tga", &s->p2_jump);
-    ok &= emp_load_sprite(eng, "assets/sprites/p2_bubble.tga", &s->p2_bubble);
+    if (!emp_load_sprite(eng, "assets/sprites/hero_star.tga", &s->hero_star)) clone_sprite_fb(&s->hero_star, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/hero_shades.tga", &s->hero_shades)) clone_sprite_fb(&s->hero_shades, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/p2_idle.tga", &s->p2_idle)) clone_sprite_fb(&s->p2_idle, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/p2_run1.tga", &s->p2_run1)) clone_sprite_fb(&s->p2_run1, &s->hero_run1);
+    if (!emp_load_sprite(eng, "assets/sprites/p2_run2.tga", &s->p2_run2)) clone_sprite_fb(&s->p2_run2, &s->hero_run2);
+    if (!emp_load_sprite(eng, "assets/sprites/p2_jump.tga", &s->p2_jump)) clone_sprite_fb(&s->p2_jump, &s->hero_jump);
+    if (!emp_load_sprite(eng, "assets/sprites/p2_bubble.tga", &s->p2_bubble)) clone_sprite_fb(&s->p2_bubble, &s->hero_idle);
 
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_patrol1.tga", &s->emp_patrol[0]);
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_patrol2.tga", &s->emp_patrol[1]);
@@ -587,8 +598,8 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_hopper2.tga", &s->emp_hopper[1]);
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_boss1.tga", &s->emp_boss[0]);
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_boss2.tga", &s->emp_boss[1]);
-    ok &= emp_load_sprite(eng, "assets/sprites/empathy_spiky1.tga", &s->emp_spiky[0]);
-    ok &= emp_load_sprite(eng, "assets/sprites/empathy_spiky2.tga", &s->emp_spiky[1]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_spiky1.tga", &s->emp_spiky[0])) clone_sprite_fb(&s->emp_spiky[0], &s->emp_patrol[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/empathy_spiky2.tga", &s->emp_spiky[1])) clone_sprite_fb(&s->emp_spiky[1], &s->emp_patrol[1]);
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_squished.tga", &s->emp_squished);
 
     ok &= emp_load_sprite(eng, "assets/sprites/badge_empathy.tga", &s->badge_empathy);
@@ -606,8 +617,8 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/tile_bounce.tga",     &s->tile[TILE_BOUNCE]);
     ok &= emp_load_sprite(eng, "assets/sprites/tile_qblock.tga",     &s->tile[TILE_QBLOCK]);
     ok &= emp_load_sprite(eng, "assets/sprites/tile_used.tga",       &s->tile[TILE_USED]);
-    ok &= emp_load_sprite(eng, "assets/sprites/tile_moving.tga",     &s->tile[TILE_MOVING]);
-    ok &= emp_load_sprite(eng, "assets/sprites/tile_crumble.tga",    &s->tile[TILE_CRUMBLE]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_moving.tga",  &s->tile[TILE_MOVING]))  clone_sprite_fb(&s->tile[TILE_MOVING], &s->tile[TILE_BLUEBERRY]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_crumble.tga", &s->tile[TILE_CRUMBLE])) clone_sprite_fb(&s->tile[TILE_CRUMBLE], &s->tile[TILE_MANGO]);
 
     ok &= emp_load_sprite(eng, "assets/sprites/cloud.tga",        &s->cloud);
     ok &= emp_load_sprite(eng, "assets/sprites/hill.tga",         &s->hill);
@@ -621,19 +632,19 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/particle_purple.tga", &s->particle[1]);
     ok &= emp_load_sprite(eng, "assets/sprites/particle_pink.tga",   &s->particle[2]);
     ok &= emp_load_sprite(eng, "assets/sprites/particle_white.tga",  &s->particle[3]);
-    ok &= emp_load_sprite(eng, "assets/sprites/jelly_shockwave.tga", &s->jelly_shockwave);
-    ok &= emp_load_sprite(eng, "assets/sprites/boot_powerup.tga",    &s->boot_powerup);
-    ok &= emp_load_sprite(eng, "assets/sprites/checkpoint_off.tga",  &s->checkpoint_off);
-    ok &= emp_load_sprite(eng, "assets/sprites/checkpoint_on.tga",   &s->checkpoint_on);
-    ok &= emp_load_sprite(eng, "assets/sprites/pickle_blaster.tga",  &s->pickle_blaster);
-    ok &= emp_load_sprite(eng, "assets/sprites/pickle_shot.tga",     &s->pickle_shot);
-    ok &= emp_load_sprite(eng, "assets/sprites/wings_powerup.tga",   &s->wings_powerup);
-    ok &= emp_load_sprite(eng, "assets/sprites/star_powerup.tga",    &s->star_powerup);
-    ok &= emp_load_sprite(eng, "assets/sprites/warp_pipe.tga",       &s->warp_pipe);
-    ok &= emp_load_sprite(eng, "assets/sprites/trophy_gold.tga",     &s->trophy_gold);
-    ok &= emp_load_sprite(eng, "assets/sprites/map_node.tga",        &s->map_node);
-    ok &= emp_load_sprite(eng, "assets/sprites/map_node_done.tga",   &s->map_node_done);
-    ok &= emp_load_sprite(eng, "assets/sprites/weather_flake.tga",   &s->weather_flake);
+    if (!emp_load_sprite(eng, "assets/sprites/jelly_shockwave.tga", &s->jelly_shockwave)) clone_sprite_fb(&s->jelly_shockwave, &s->particle[2]);
+    if (!emp_load_sprite(eng, "assets/sprites/boot_powerup.tga",    &s->boot_powerup))    clone_sprite_fb(&s->boot_powerup, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/checkpoint_off.tga",  &s->checkpoint_off))  clone_sprite_fb(&s->checkpoint_off, &s->flag_pole);
+    if (!emp_load_sprite(eng, "assets/sprites/checkpoint_on.tga",   &s->checkpoint_on))   clone_sprite_fb(&s->checkpoint_on, &s->flag_banner[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/pickle_blaster.tga",  &s->pickle_blaster))  clone_sprite_fb(&s->pickle_blaster, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/pickle_shot.tga",     &s->pickle_shot))     clone_sprite_fb(&s->pickle_shot, &s->particle[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/wings_powerup.tga",   &s->wings_powerup))   clone_sprite_fb(&s->wings_powerup, &s->boot_powerup);
+    if (!emp_load_sprite(eng, "assets/sprites/star_powerup.tga",    &s->star_powerup))    clone_sprite_fb(&s->star_powerup, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/warp_pipe.tga",       &s->warp_pipe))       clone_sprite_fb(&s->warp_pipe, &s->tile[TILE_LIME]);
+    if (!emp_load_sprite(eng, "assets/sprites/trophy_gold.tga",     &s->trophy_gold))     clone_sprite_fb(&s->trophy_gold, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/map_node.tga",        &s->map_node))        clone_sprite_fb(&s->map_node, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/map_node_done.tga",   &s->map_node_done))   clone_sprite_fb(&s->map_node_done, &s->coin[1]);
+    if (!emp_load_sprite(eng, "assets/sprites/weather_flake.tga",   &s->weather_flake))   clone_sprite_fb(&s->weather_flake, &s->particle[3]);
     ok &= emp_load_sprite(eng, "assets/sprites/font_atlas.tga",      &s->font_atlas);
     ok &= emp_load_sprite(eng, "assets/sprites/title_banner.tga",    &s->title_banner);
 
@@ -2131,12 +2142,15 @@ static void game_shutdown(EmpEngine *eng, void *user) {
 
 int main(void) {
     EmpEngine eng;
-    GameState state;
+    GameState *state = (GameState *)calloc(1, sizeof(GameState));
+    if (!state) return 1;
     EmpCallbacks cb = {
         .on_init = game_init,
         .on_update = game_update,
         .on_render = game_render,
         .on_shutdown = game_shutdown
     };
-    return emp_run(&eng, "Handsome Jelly Bros v2.0 — Super Jelly World", VIEW_W, VIEW_H, cb, &state);
+    int rc = emp_run(&eng, "Handsome Jelly Bros v2.0 — Super Jelly World", VIEW_W, VIEW_H, cb, state);
+    free(state);
+    return rc;
 }
