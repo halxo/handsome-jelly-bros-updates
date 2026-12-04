@@ -1,9 +1,9 @@
 {
   "game": "Handsome Jelly Bros",
   "engine": "Empathy 2D Engine",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "download_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/HandsomeJellyBros.exe",
-  "sha256": "bff81dcb3790c48f056f48f2bff3bb8995ee82fd1282b2d2f9bafeb0530945b4",
+  "sha256": "fc201d94e5a464055ba36d1ca94d145ffd0993e5af940e9e441045dfe3de2f8e",
   "sprites_base_url": "https://raw.githubusercontent.com/halxo/handsome-jelly-bros-updates/main/sprites",
   "sprites": [
     "badge_boss.tga",
