@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 #define EMP_ENGINE_NAME    "Empathy 2D Engine"
-#define EMP_ENGINE_VERSION "2.1.0"
+#define EMP_ENGINE_VERSION "3.0.0"
 
 typedef struct EmpSprite {
     int w;
@@ -133,10 +133,18 @@ void emp_audio_shutdown(void);
 void emp_play_sfx(EmpEngine *eng, EmpSfxId id);
 void emp_set_music_track(int track_id);
 
-/* Clipboard & Network (implemented by platform backend) */
+/* Clipboard, Network, UPnP & Mods (implemented by platform backend) */
 bool emp_set_clipboard(const char *text);
 bool emp_get_clipboard(char *out, int max_len);
 bool emp_http_get(const char *url, char *out, int max_len);
+bool emp_upnp_forward(uint16_t port, char *out_ext_ip, int ip_len, char *out_status, int st_len);
+bool emp_net_host(uint16_t port);
+bool emp_net_join(const char *ip, uint16_t port);
+void emp_net_close(void);
+bool emp_net_send(const void *data, int len);
+int  emp_net_recv(void *data, int max_len);
+bool emp_net_active(void);
+int  emp_list_mods(const EmpEngine *eng, char names[8][64]);
 
 /* Framebuffer Export (for headless testing & screenshots) */
 bool emp_save_framebuffer_tga(const EmpEngine *eng, const char *path);

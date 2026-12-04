@@ -1,6 +1,8 @@
 #ifdef _WIN32
 
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <mmsystem.h>
 #include <wininet.h>
@@ -316,6 +318,263 @@ bool emp_http_get(const char *url, char *out, int max_len) {
     InternetCloseHandle(hUrl);
     InternetCloseHandle(hNet);
     return total > 0;
+}
+
+static bool g_wsa_inited = false;
+static SOCKET g_net_sock = INVALID_SOCKET;
+static struct sockaddr_in g_net_peer;
+static bool g_net_has_peer = false;
+static bool g_net_is_host = false;
+
+static void ensure_wsa(void) {
+    if (!g_wsa_inited) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) g_wsa_inited = true;
+    }
+}
+
+static bool http_post_soap(const char *host, uint16_t port, const char *path, const char *action, const char *body, char *out, int max_len) {
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return false;
+    DWORD tv = 2000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
+    struct sockaddr_in sa = {0};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port);
+    sa.sin_addr.s_addr = inet_addr(host);
+    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) != 0) { closesocket(s); return false; }
+
+    char req[2048];
+    int blen = (int)strlen(body);
+    int rlen = snprintf(req, sizeof(req),
+        "POST %s HTTP/1.1\r\nHost: %s:%u\r\nContent-Type: text/xml; charset=\"utf-8\"\r\n"
+        "SOAPAction: \"%s\"\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+        path, host, (unsigned)port, action, blen, body);
+    send(s, req, rlen, 0);
+    int tot = 0, r = 0;
+    while (tot < max_len - 1 && (r = recv(s, out + tot, max_len - 1 - tot, 0)) > 0) tot += r;
+    out[tot] = '\0';
+    closesocket(s);
+    return tot > 0;
+}
+
+bool emp_upnp_forward(uint16_t port, char *out_ext_ip, int ip_len, char *out_status, int st_len) {
+    ensure_wsa();
+    if (out_ext_ip && ip_len > 0) snprintf(out_ext_ip, (size_t)ip_len, "UNKNOWN");
+
+    /* Get local LAN IP */
+    char local_ip[64] = "127.0.0.1";
+    char hname[128] = {0};
+    if (gethostname(hname, sizeof(hname)) == 0) {
+        struct hostent *he = gethostbyname(hname);
+        if (he && he->h_addr_list[0]) {
+            struct in_addr addr;
+            memcpy(&addr, he->h_addr_list[0], sizeof(addr));
+            snprintf(local_ip, sizeof(local_ip), "%s", inet_ntoa(addr));
+        }
+    }
+
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        if (out_status) snprintf(out_status, (size_t)st_len, "UPNP SOCKET ERROR");
+        return false;
+    }
+    DWORD tv = 1500;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+
+    const char *msearch =
+        "M-SEARCH * HTTP/1.1\r\n"
+        "HOST: 239.255.255.250:1900\r\n"
+        "MAN: \"ssdp:discover\"\r\n"
+        "MX: 2\r\n"
+        "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
+    struct sockaddr_in mcast = {0};
+    mcast.sin_family = AF_INET;
+    mcast.sin_port = htons(1900);
+    mcast.sin_addr.s_addr = inet_addr("239.255.255.250");
+    sendto(s, msearch, (int)strlen(msearch), 0, (struct sockaddr *)&mcast, sizeof(mcast));
+
+    char resp[2048] = {0};
+    int rn = recvfrom(s, resp, sizeof(resp) - 1, 0, NULL, NULL);
+    closesocket(s);
+    if (rn <= 0) {
+        if (out_ext_ip) snprintf(out_ext_ip, (size_t)ip_len, "%s", local_ip);
+        if (out_status) snprintf(out_status, (size_t)st_len, "NO UPNP ROUTER (LAN: %s)", local_ip);
+        return false;
+    }
+
+    char loc[256] = {0};
+    const char *lp = strstr(resp, "LOCATION:");
+    if (!lp) lp = strstr(resp, "Location:");
+    if (!lp) lp = strstr(resp, "location:");
+    if (lp) {
+        lp += 9;
+        while (*lp == ' ') lp++;
+        int i = 0;
+        while (*lp && *lp != '\r' && *lp != '\n' && i < 250) loc[i++] = *lp++;
+        loc[i] = '\0';
+    }
+    if (!loc[0]) {
+        if (out_status) snprintf(out_status, (size_t)st_len, "UPNP LOCATION MISSING");
+        return false;
+    }
+
+    /* Parse http://host:port/path */
+    char gw_host[64] = {0}, gw_path[128] = "/";
+    uint16_t gw_port = 80;
+    if (strncmp(loc, "http://", 7) == 0) {
+        const char *p = loc + 7;
+        const char *colon = strchr(p, ':');
+        const char *slash = strchr(p, '/');
+        if (colon && (!slash || colon < slash)) {
+            int hl = (int)(colon - p);
+            if (hl > 0 && hl < 63) { memcpy(gw_host, p, (size_t)hl); gw_host[hl] = '\0'; }
+            gw_port = (uint16_t)atoi(colon + 1);
+        } else if (slash) {
+            int hl = (int)(slash - p);
+            if (hl > 0 && hl < 63) { memcpy(gw_host, p, (size_t)hl); gw_host[hl] = '\0'; }
+        }
+        if (slash) snprintf(gw_path, sizeof(gw_path), "%s", slash);
+    }
+
+    char xml[8192] = {0};
+    if (!emp_http_get(loc, xml, sizeof(xml))) {
+        if (out_status) snprintf(out_status, (size_t)st_len, "UPNP XML FETCH FAILED");
+        return false;
+    }
+
+    char ctrl_path[192] = "/ipc";
+    const char *svc = strstr(xml, "WANIPConnection");
+    if (!svc) svc = strstr(xml, "WANPPPConnection");
+    const char *svc_type = strstr(xml, "WANPPPConnection") ? "urn:schemas-upnp-org:service:WANPPPConnection:1" : "urn:schemas-upnp-org:service:WANIPConnection:1";
+    if (svc) {
+        const char *cu = strstr(svc, "<controlURL>");
+        const char *ce = cu ? strstr(cu, "</controlURL>") : NULL;
+        if (cu && ce) {
+            cu += 12;
+            int cl = (int)(ce - cu);
+            if (cl > 0 && cl < 190) { memcpy(ctrl_path, cu, (size_t)cl); ctrl_path[cl] = '\0'; }
+        }
+    }
+
+    char soap_body[1024], soap_resp[2048];
+    snprintf(soap_body, sizeof(soap_body),
+        "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+        "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>"
+        "<u:AddPortMapping xmlns:u=\"%s\"><NewRemoteHost></NewRemoteHost>"
+        "<NewExternalPort>%u</NewExternalPort><NewProtocol>UDP</NewProtocol>"
+        "<NewInternalPort>%u</NewInternalPort><NewInternalClient>%s</NewInternalClient>"
+        "<NewEnabled>1</NewEnabled><NewPortMappingDescription>HandsomeJellyBros</NewPortMappingDescription>"
+        "<NewLeaseDuration>0</NewLeaseDuration></u:AddPortMapping></s:Body></s:Envelope>",
+        svc_type, (unsigned)port, (unsigned)port, local_ip);
+    char act[128];
+    snprintf(act, sizeof(act), "%s#AddPortMapping", svc_type);
+    bool mapped = http_post_soap(gw_host, gw_port, ctrl_path, act, soap_body, soap_resp, sizeof(soap_resp));
+
+    /* Query external IP */
+    snprintf(soap_body, sizeof(soap_body),
+        "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+        "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>"
+        "<u:GetExternalIPAddress xmlns:u=\"%s\"></u:GetExternalIPAddress></s:Body></s:Envelope>", svc_type);
+    snprintf(act, sizeof(act), "%s#GetExternalIPAddress", svc_type);
+    if (http_post_soap(gw_host, gw_port, ctrl_path, act, soap_body, soap_resp, sizeof(soap_resp))) {
+        const char *ip1 = strstr(soap_resp, "<NewExternalIPAddress>");
+        const char *ip2 = ip1 ? strstr(ip1, "</NewExternalIPAddress>") : NULL;
+        if (ip1 && ip2) {
+            ip1 += 22;
+            int il = (int)(ip2 - ip1);
+            if (il > 0 && il < ip_len) { memcpy(out_ext_ip, ip1, (size_t)il); out_ext_ip[il] = '\0'; }
+        }
+    }
+    if (out_status) {
+        snprintf(out_status, (size_t)st_len, mapped ? "UPNP PORT %u OPEN!" : "UPNP MAPPING REJECTED", (unsigned)port);
+    }
+    return mapped;
+}
+
+bool emp_net_host(uint16_t port) {
+    emp_net_close();
+    ensure_wsa();
+    g_net_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (g_net_sock == INVALID_SOCKET) return false;
+    u_long nb = 1;
+    ioctlsocket(g_net_sock, FIONBIO, &nb);
+    struct sockaddr_in sa = {0};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port);
+    sa.sin_addr.s_addr = INADDR_ANY;
+    if (bind(g_net_sock, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        emp_net_close();
+        return false;
+    }
+    g_net_is_host = true;
+    g_net_has_peer = false;
+    return true;
+}
+
+bool emp_net_join(const char *ip, uint16_t port) {
+    if (!ip || !ip[0]) return false;
+    emp_net_close();
+    ensure_wsa();
+    g_net_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (g_net_sock == INVALID_SOCKET) return false;
+    u_long nb = 1;
+    ioctlsocket(g_net_sock, FIONBIO, &nb);
+    memset(&g_net_peer, 0, sizeof(g_net_peer));
+    g_net_peer.sin_family = AF_INET;
+    g_net_peer.sin_port = htons(port);
+    g_net_peer.sin_addr.s_addr = inet_addr(ip);
+    g_net_is_host = false;
+    g_net_has_peer = true;
+    return true;
+}
+
+void emp_net_close(void) {
+    if (g_net_sock != INVALID_SOCKET) {
+        closesocket(g_net_sock);
+        g_net_sock = INVALID_SOCKET;
+    }
+    g_net_has_peer = false;
+}
+
+bool emp_net_send(const void *data, int len) {
+    if (g_net_sock == INVALID_SOCKET || !g_net_has_peer || !data || len <= 0) return false;
+    return sendto(g_net_sock, (const char *)data, len, 0, (struct sockaddr *)&g_net_peer, sizeof(g_net_peer)) > 0;
+}
+
+int emp_net_recv(void *data, int max_len) {
+    if (g_net_sock == INVALID_SOCKET || !data || max_len <= 0) return 0;
+    struct sockaddr_in from = {0};
+    int flen = sizeof(from);
+    int r = recvfrom(g_net_sock, (char *)data, max_len, 0, (struct sockaddr *)&from, &flen);
+    if (r > 0 && g_net_is_host) {
+        g_net_peer = from;
+        g_net_has_peer = true;
+    }
+    return (r > 0) ? r : 0;
+}
+
+bool emp_net_active(void) {
+    return g_net_sock != INVALID_SOCKET;
+}
+
+int emp_list_mods(const EmpEngine *eng, char names[8][64]) {
+    char pat[600];
+    snprintf(pat, sizeof(pat), "%s\\mods\\*", eng->base_dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int count = 0;
+    do {
+        if (fd.cFileName[0] == '.') continue;
+        if (count < 8) {
+            snprintf(names[count], 64, "%.63s", fd.cFileName);
+            count++;
+        }
+    } while (FindNextFileA(h, &fd) && count < 8);
+    FindClose(h);
+    return count;
 }
 
 static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {

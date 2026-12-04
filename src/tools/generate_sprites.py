@@ -597,6 +597,86 @@ def make_v2_1_sprites():
     print("Generated v2.1.0 Drone, Lava, Shield Knight, and Magnet sprites")
 
 
+def make_v3_sprites():
+    face = load_handsome_face(44)
+    # 1. Story NPCs (64x64)
+    for nm, hat_col in [("npc_mayor.tga", (30, 41, 59, 255)), ("npc_chef.tga", (248, 250, 252, 255))]:
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        img.alpha_composite(face, (10, 14))
+        d.rounded_rectangle((16, 2, 48, 16), radius=4, fill=hat_col, outline=(15, 23, 42, 255), width=2)
+        d.rectangle((10, 14, 54, 18), fill=hat_col, outline=(15, 23, 42, 255), width=1)
+        save_tga(img, nm)
+
+    # 2. Pet Companions (28x28)
+    pp = Image.new("RGBA", (28, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pp)
+    d.ellipse((4, 6, 24, 24), fill=(34, 197, 94, 255), outline=(20, 83, 45, 255), width=2)
+    d.ellipse((10, 12, 14, 16), fill=(255, 255, 255, 255))
+    d.ellipse((16, 12, 20, 16), fill=(255, 255, 255, 255))
+    save_tga(pp, "pet_pickle.tga")
+
+    pf = Image.new("RGBA", (28, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pf)
+    d.polygon([(14, 14), (2, 4), (6, 18)], fill=(254, 240, 138, 220))
+    d.polygon([(14, 14), (26, 4), (22, 18)], fill=(254, 240, 138, 220))
+    d.ellipse((8, 8, 20, 20), fill=(244, 114, 182, 255), outline=(131, 24, 67, 255), width=2)
+    save_tga(pf, "pet_fairy.tga")
+
+    pu = Image.new("RGBA", (28, 28), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pu)
+    d.rounded_rectangle((4, 8, 24, 24), radius=6, fill=(56, 189, 248, 255), outline=(12, 74, 110, 255), width=2)
+    d.ellipse((9, 13, 13, 17), fill=(255, 255, 255, 255))
+    d.ellipse((16, 13, 20, 17), fill=(255, 255, 255, 255))
+    save_tga(pu, "pet_pup.tga")
+
+    # 3. Jelly Kart (64x40)
+    kt = Image.new("RGBA", (64, 40), (0, 0, 0, 0))
+    d = ImageDraw.Draw(kt)
+    d.rounded_rectangle((4, 10, 60, 28), radius=8, fill=(239, 68, 68, 255), outline=(127, 29, 29, 255), width=3)
+    d.ellipse((10, 24, 24, 38), fill=(30, 41, 59, 255), outline=(226, 232, 240, 255), width=2)
+    d.ellipse((40, 24, 54, 38), fill=(30, 41, 59, 255), outline=(226, 232, 240, 255), width=2)
+    save_tga(kt, "kart_jelly.tga")
+
+    # 4. Ice & Rhythm Tiles (48x48)
+    ic = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ic)
+    d.rounded_rectangle((1, 2, 46, 46), radius=8, fill=(125, 211, 252, 255), outline=(14, 165, 233, 255), width=3)
+    d.line((8, 12, 20, 6), fill=(255, 255, 255, 220), width=3)
+    d.line((26, 18, 38, 10), fill=(255, 255, 255, 220), width=3)
+    save_tga(ic, "tile_ice.tga")
+
+    r_on = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+    d = ImageDraw.Draw(r_on)
+    d.rounded_rectangle((1, 2, 46, 46), radius=8, fill=(236, 72, 153, 255), outline=(131, 24, 67, 255), width=3)
+    d.ellipse((16, 16, 32, 32), fill=(254, 240, 138, 255))
+    save_tga(r_on, "tile_rhythm_on.tga")
+
+    r_off = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+    d = ImageDraw.Draw(r_off)
+    d.rounded_rectangle((1, 2, 46, 46), radius=8, fill=(100, 116, 139, 90), outline=(148, 163, 184, 140), width=2)
+    save_tga(r_off, "tile_rhythm_off.tga")
+
+    # 5. Wardrobe Skins (64x64)
+    for nm, tint, acc in [
+        ("skin_cyber.tga", (6, 182, 212, 70), (34, 211, 238, 255)),
+        ("skin_ninja.tga", (30, 41, 59, 90), (239, 68, 68, 255)),
+        ("skin_astro.tga", (226, 232, 240, 60), (56, 189, 248, 255)),
+        ("skin_crown.tga", (250, 204, 21, 70), (250, 204, 21, 255)),
+    ]:
+        sk = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(sk)
+        d.ellipse((4, 4, 60, 60), fill=tint, outline=acc, width=3)
+        sk.alpha_composite(face, (10, 10))
+        if nm == "skin_crown.tga":
+            d.polygon([(20, 12), (24, 2), (32, 10), (40, 2), (44, 12)], fill=acc, outline=(146, 64, 14, 255))
+        elif nm == "skin_ninja.tga":
+            d.rectangle((12, 16, 52, 21), fill=acc)
+        save_tga(sk, nm)
+
+    print("Generated v3.0.0 25-DLC NPC, Pet, Kart, Ice/Rhythm & Wardrobe sprites")
+
+
 if __name__ == "__main__":
     make_hero_sprites()
     make_empathy_sprites()
@@ -606,4 +686,5 @@ if __name__ == "__main__":
     make_extra_sprites()
     make_v2_sprites()
     make_v2_1_sprites()
+    make_v3_sprites()
     print(f"Done! All 2D sprites written to {OUT_DIR}")

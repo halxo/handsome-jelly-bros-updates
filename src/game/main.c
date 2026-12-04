@@ -24,7 +24,9 @@ typedef enum TileStyle {
     TILE_QBLOCK,
     TILE_USED,
     TILE_MOVING,
-    TILE_CRUMBLE
+    TILE_CRUMBLE,
+    TILE_ICE,
+    TILE_RHYTHM
 } TileStyle;
 
 typedef enum RewardType {
@@ -62,7 +64,15 @@ typedef enum GameMode {
     MODE_SHOP,
     MODE_COMMUNITY,
     MODE_CONTROLS,
-    MODE_KEYBINDS
+    MODE_KEYBINDS,
+    MODE_ONLINE,
+    MODE_PROC_GEN,
+    MODE_ROGUELITE_DRAFT,
+    MODE_CODEX,
+    MODE_ARCADE,
+    MODE_JUKEBOX,
+    MODE_MODS,
+    MODE_BOSS_MAKER
 } GameMode;
 
 #define TOTAL_MEGA_LEVELS 2500
@@ -156,11 +166,16 @@ typedef struct Player {
 
 typedef struct SpriteBank {
     EmpSprite hero_idle, hero_run1, hero_run2, hero_jump, hero_star, hero_shades;
+    EmpSprite skin_cyber, skin_ninja, skin_astro, skin_crown;
     EmpSprite p2_idle, p2_run1, p2_run2, p2_jump, p2_bubble;
+    EmpSprite npc_mayor, npc_chef;
+    EmpSprite pet_pickle, pet_fairy, pet_pup;
+    EmpSprite kart_jelly;
     EmpSprite emp_patrol[2], emp_hopper[2], emp_boss[2], emp_spiky[2], emp_drone[2], emp_lava[2], emp_shield[2], emp_squished;
     EmpSprite badge_empathy, badge_boss;
     EmpSprite coin[4];
-    EmpSprite tile[9];
+    EmpSprite tile[11];
+    EmpSprite tile_rhythm_off;
     EmpSprite cloud, hill;
     EmpSprite flag_pole, flag_banner[2];
     EmpSprite heart_full, heart_empty;
@@ -179,6 +194,12 @@ typedef struct SpriteBank {
 #define SHOP_RAPID_BLASTER (1u << 3)
 #define SHOP_GOLD_TRAIL    (1u << 4)
 
+typedef struct NetPacket {
+    uint32_t magic;
+    float x, y, vx;
+    int32_t facing, score, mode_tag;
+} NetPacket;
+
 typedef struct CommunityEntry {
     char title[48];
     char author[24];
@@ -195,7 +216,7 @@ typedef struct GameState {
     int score;
 
     bool dlc_unlocked;
-    int hero_skin; /* 0=classic, 1=golden, 2=shades */
+    int hero_skin; /* 0..6 (Classic, Golden, Shades, Cyber, Ninja, Astro, Crown) */
     bool speedrun_mode;
     float speedrun_timer;
     bool endless_mode;
@@ -218,6 +239,50 @@ typedef struct GameState {
     int64_t unlock_epoch;
     char permit_code[64];
     char permit_tier[32];
+
+    /* 25-DLC Expansion State */
+    int dlc_tier;       /* 0..4 */
+    int story_act;      /* 0=none, 1..4 */
+    bool dialogue_active;
+    int dialogue_speaker; /* 0=Mayor Pickle, 1=Chef Berry */
+    char dialogue_text[96];
+    int codex_page;
+
+    /* Online UPnP Multiplayer */
+    bool online_active;
+    bool online_is_host;
+    int online_gamemode; /* 0=Co-Op, 1=PvP Race, 2=Arena */
+    char online_ip[48];
+    int online_ip_len;
+    uint16_t online_port;
+    char upnp_ext_ip[48];
+    char upnp_status[64];
+    float net_peer_x, net_peer_y;
+    int net_peer_facing, net_peer_score;
+    bool net_peer_seen;
+
+    /* Procedural Generator & Roguelite */
+    int pg_seed, pg_biome, pg_diff, pg_vert, pg_dens, pg_mutator;
+    bool pg_blender;
+    bool roguelite_mode;
+    int roguelite_floor;
+    bool weekly_mode;
+    bool kart_mode;
+    bool rhythm_mode;
+    bool wall_jump_enabled;
+    int pet_id; /* 0=none, 1=Mini Pickle, 2=Coin Fairy, 3=Shield Pup */
+    float pet_x, pet_y, pet_cd;
+    bool pet_shield_ready;
+
+    /* Arcade, Jukebox, Boss Maker, Mods */
+    int arcade_game; /* 0=Flappy, 1=Invaders, 2=Pachinko */
+    float arc_x, arc_y, arc_vy, arc_tx, arc_ty;
+    int arc_score;
+    int jukebox_track;
+    int custom_boss_hp, custom_boss_spd;
+    char mod_names[8][64];
+    int mod_count;
+    int mod_selected;
 
     int menu_cursor;
     int dlc_cursor;
@@ -738,6 +803,88 @@ static void clone_sprite_fb(EmpSprite *out, const EmpSprite *fb) {
     }
 }
 
+static void load_proc_level(GameState *g, EmpEngine *eng, uint32_t seed_val, int biome, int diff, int vert, int dens, bool blender, bool rhythm) {
+    g->platform_count = 0; g->coin_count = 0; g->enemy_count = 0;
+    g->shockwave_count = 0; g->shot_count = 0; g->particle_count = 0; g->popup_count = 0;
+    g->has_checkpoint = false; g->has_pipe = false; g->boot_active = false;
+    g->rhythm_mode = rhythm;
+    static const uint32_t SKY_T[5] = { 0xFF7DD3FCu, 0xFFF59E0Bu, 0xFF1E1B4Bu, 0xFF7F1D1Du, 0xFF311042u };
+    static const uint32_t SKY_B[5] = { 0xFFFEF08Au, 0xFFFDE68Au, 0xFF4C1D95u, 0xFFFCA5A5u, 0xFFF472B6u };
+    int b = biome % 5;
+    g->sky_top = SKY_T[b]; g->sky_bot = SKY_B[b];
+    snprintf(g->level_name, sizeof(g->level_name), "%s #%u", rhythm ? "RHYTHM" : "PROC GEN", seed_val % 10000u);
+    emp_set_music_track(b < 4 ? b : 3);
+
+    uint32_t rng = seed_val * 2654435761u + 12345u;
+    add_platform(g, 0.0f, 456.0f, 384.0f, 96.0f, (TileStyle)(b % 4), REWARD_NONE);
+    float cx = 384.0f, cy = 456.0f;
+    int segs = 6 + diff;
+    for (int s = 0; s < segs; s++) {
+        float gap = 64.0f + (float)(lvl_rng(&rng) % (40 + diff * 8));
+        cx += gap;
+        int dy = (int)(lvl_rng(&rng) % (3 + vert)) - (1 + vert / 2);
+        cy += (float)dy * 38.0f;
+        if (cy < 210.0f) cy = 210.0f;
+        if (cy > 456.0f) cy = 456.0f;
+        float pw = (float)(2 + (lvl_rng(&rng) % 4)) * 48.0f;
+        TileStyle st = (TileStyle)((blender ? (int)(lvl_rng(&rng) % 4) : b % 4));
+        if (rhythm && s % 2 == 1) st = TILE_RHYTHM;
+        else if (b == 2 && s % 3 == 0) st = TILE_ICE;
+        else if (s % 4 == 2) st = TILE_BOUNCE;
+        add_platform(g, cx, cy, pw, (cy >= 440.0f && st != TILE_RHYTHM) ? 96.0f : 48.0f, st, REWARD_NONE);
+        add_coin(g, cx + pw * 0.5f, cy - 48.0f);
+        if (s % 2 == 0 && (int)(lvl_rng(&rng) % 6) < dens) {
+            EnemyType et = (EnemyType)(lvl_rng(&rng) % 7);
+            if (et == ENEMY_BOSS && g->pg_mutator != 5) et = ENEMY_PATROL;
+            add_enemy(g, et, cx + pw * 0.5f - 23.0f, (et == ENEMY_DRONE) ? cy - 110.0f : cy - 48.0f, cx + 8.0f, cx + pw - 8.0f, 1.0f + (float)diff * 0.08f);
+        }
+        cx += pw;
+    }
+    add_platform(g, cx + 64.0f, 456.0f, 384.0f, 96.0f, (TileStyle)(b % 4), REWARD_NONE);
+    g->flag_x = cx + 340.0f; g->flag_y = 456.0f; g->level_width = cx + 448.0f;
+    memset(&g->player, 0, sizeof(g->player));
+    g->player.x = 76.0f; g->player.y = 340.0f; g->player.w = 48.0f; g->player.h = 54.0f; g->player.facing = 1;
+    g->player.sx.val = 1.0f; g->player.sy.val = 1.0f;
+    g->p2 = g->player; g->p2.x = 32.0f;
+    eng->cam_x = 0.0f; eng->cam_y = 0.0f;
+}
+
+static void load_kart_level(GameState *g, EmpEngine *eng) {
+    load_proc_level(g, eng, (uint32_t)(time(NULL) & 0xFFFF), 1, 5, 1, 2, false, false);
+    g->kart_mode = true;
+    snprintf(g->level_name, sizeof(g->level_name), "JELLY KART TURBO HIGHWAY!");
+}
+
+static void load_custom_boss_level(GameState *g, EmpEngine *eng) {
+    load_boss_rush_wave(g, eng, 4);
+    g->boss_rush_mode = false;
+    snprintf(g->level_name, sizeof(g->level_name), "CUSTOM BOSS ARENA");
+    if (g->enemy_count > 0) {
+        g->enemies[0].hp = g->custom_boss_hp;
+        g->enemies[0].max_hp = g->custom_boss_hp;
+        g->enemies[0].vx = 90.0f + (float)g->custom_boss_spd * 45.0f;
+    }
+}
+
+static void start_story_act(GameState *g, EmpEngine *eng, int act) {
+    static const char *LINES[4] = {
+        "MAYOR PICKLE: THE SYNDICATE STOLE OUR GOLDEN PICKLES! SAVE WORLD 1!",
+        "CHEF BERRY: BARON HOPPER & GENERAL SPIKY GUARD THE CANYON! WATCH OUT!",
+        "MAYOR PICKLE: THIS IS IT — THE EMPATHY CITADEL! DEFEAT EMPATHY KING!",
+        "MINT JELLY: MY TURN TO SHINE! LET'S RECLAIM THE PICKLE ORIGINS!"
+    };
+    g->story_act = act;
+    g->coop_mode = (act == 4);
+    g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->boss_rush_mode = false; g->kart_mode = false; g->roguelite_mode = false;
+    g->hearts = (g->coop_mode ? 5 : 3) + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+    g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+    load_level(g, eng, (act == 1) ? 0 : ((act == 2) ? 20 : ((act == 3) ? 80 : 10)));
+    g->dialogue_active = true;
+    g->dialogue_speaker = (act == 2) ? 1 : 0;
+    snprintf(g->dialogue_text, sizeof(g->dialogue_text), "%s", LINES[(act - 1) & 3]);
+    g->mode = MODE_PLAYING;
+}
+
 static bool game_init(EmpEngine *eng, void *user) {
     GameState *g = (GameState *)user;
     memset(g, 0, sizeof(*g));
@@ -750,11 +897,21 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/hero_jump.tga", &s->hero_jump);
     if (!emp_load_sprite(eng, "assets/sprites/hero_star.tga", &s->hero_star)) clone_sprite_fb(&s->hero_star, &s->hero_idle);
     if (!emp_load_sprite(eng, "assets/sprites/hero_shades.tga", &s->hero_shades)) clone_sprite_fb(&s->hero_shades, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/skin_cyber.tga", &s->skin_cyber)) clone_sprite_fb(&s->skin_cyber, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/skin_ninja.tga", &s->skin_ninja)) clone_sprite_fb(&s->skin_ninja, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/skin_astro.tga", &s->skin_astro)) clone_sprite_fb(&s->skin_astro, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/skin_crown.tga", &s->skin_crown)) clone_sprite_fb(&s->skin_crown, &s->hero_star);
     if (!emp_load_sprite(eng, "assets/sprites/p2_idle.tga", &s->p2_idle)) clone_sprite_fb(&s->p2_idle, &s->hero_idle);
     if (!emp_load_sprite(eng, "assets/sprites/p2_run1.tga", &s->p2_run1)) clone_sprite_fb(&s->p2_run1, &s->hero_run1);
     if (!emp_load_sprite(eng, "assets/sprites/p2_run2.tga", &s->p2_run2)) clone_sprite_fb(&s->p2_run2, &s->hero_run2);
     if (!emp_load_sprite(eng, "assets/sprites/p2_jump.tga", &s->p2_jump)) clone_sprite_fb(&s->p2_jump, &s->hero_jump);
     if (!emp_load_sprite(eng, "assets/sprites/p2_bubble.tga", &s->p2_bubble)) clone_sprite_fb(&s->p2_bubble, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/npc_mayor.tga", &s->npc_mayor)) clone_sprite_fb(&s->npc_mayor, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/npc_chef.tga", &s->npc_chef)) clone_sprite_fb(&s->npc_chef, &s->hero_idle);
+    if (!emp_load_sprite(eng, "assets/sprites/pet_pickle.tga", &s->pet_pickle)) clone_sprite_fb(&s->pet_pickle, &s->coin[0]);
+    if (!emp_load_sprite(eng, "assets/sprites/pet_fairy.tga", &s->pet_fairy)) clone_sprite_fb(&s->pet_fairy, &s->coin[1]);
+    if (!emp_load_sprite(eng, "assets/sprites/pet_pup.tga", &s->pet_pup)) clone_sprite_fb(&s->pet_pup, &s->coin[2]);
+    if (!emp_load_sprite(eng, "assets/sprites/kart_jelly.tga", &s->kart_jelly)) clone_sprite_fb(&s->kart_jelly, &s->hero_idle);
 
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_patrol1.tga", &s->emp_patrol[0]);
     ok &= emp_load_sprite(eng, "assets/sprites/empathy_patrol2.tga", &s->emp_patrol[1]);
@@ -787,8 +944,11 @@ static bool game_init(EmpEngine *eng, void *user) {
     ok &= emp_load_sprite(eng, "assets/sprites/tile_bounce.tga",     &s->tile[TILE_BOUNCE]);
     ok &= emp_load_sprite(eng, "assets/sprites/tile_qblock.tga",     &s->tile[TILE_QBLOCK]);
     ok &= emp_load_sprite(eng, "assets/sprites/tile_used.tga",       &s->tile[TILE_USED]);
-    if (!emp_load_sprite(eng, "assets/sprites/tile_moving.tga",  &s->tile[TILE_MOVING]))  clone_sprite_fb(&s->tile[TILE_MOVING], &s->tile[TILE_BLUEBERRY]);
-    if (!emp_load_sprite(eng, "assets/sprites/tile_crumble.tga", &s->tile[TILE_CRUMBLE])) clone_sprite_fb(&s->tile[TILE_CRUMBLE], &s->tile[TILE_MANGO]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_moving.tga",    &s->tile[TILE_MOVING]))  clone_sprite_fb(&s->tile[TILE_MOVING], &s->tile[TILE_BLUEBERRY]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_crumble.tga",   &s->tile[TILE_CRUMBLE])) clone_sprite_fb(&s->tile[TILE_CRUMBLE], &s->tile[TILE_MANGO]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_ice.tga",       &s->tile[TILE_ICE]))     clone_sprite_fb(&s->tile[TILE_ICE], &s->tile[TILE_BLUEBERRY]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_rhythm_on.tga", &s->tile[TILE_RHYTHM]))  clone_sprite_fb(&s->tile[TILE_RHYTHM], &s->tile[TILE_STRAWBERRY]);
+    if (!emp_load_sprite(eng, "assets/sprites/tile_rhythm_off.tga",&s->tile_rhythm_off))    clone_sprite_fb(&s->tile_rhythm_off, &s->tile[TILE_USED]);
 
     ok &= emp_load_sprite(eng, "assets/sprites/cloud.tga",        &s->cloud);
     ok &= emp_load_sprite(eng, "assets/sprites/hill.tga",         &s->hill);
@@ -829,6 +989,14 @@ static bool game_init(EmpEngine *eng, void *user) {
     g->selected_level = 0;
     g->best_score = 0;
     g->keybind_wait = -1;
+    g->online_port = 7777;
+    snprintf(g->online_ip, sizeof(g->online_ip), "127.0.0.1");
+    g->online_ip_len = 9;
+    snprintf(g->upnp_ext_ip, sizeof(g->upnp_ext_ip), "NOT FORWARDED");
+    snprintf(g->upnp_status, sizeof(g->upnp_status), "CLICK UPNP TO OPEN PORT 7777");
+    g->pg_seed = 2026; g->pg_diff = 3; g->pg_vert = 2; g->pg_dens = 2;
+    g->custom_boss_hp = 5; g->custom_boss_spd = 2;
+    g->mod_count = emp_list_mods(eng, g->mod_names);
     snprintf(g->permit_code, sizeof(g->permit_code), "NONE");
     snprintf(g->permit_tier, sizeof(g->permit_tier), "STANDARD");
 
@@ -1134,6 +1302,12 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             g->mode = MODE_TITLE;
             return;
         }
+        if (g->mode == MODE_ONLINE || g->mode == MODE_PROC_GEN || g->mode == MODE_ROGUELITE_DRAFT ||
+            g->mode == MODE_CODEX || g->mode == MODE_ARCADE || g->mode == MODE_JUKEBOX ||
+            g->mode == MODE_MODS || g->mode == MODE_BOSS_MAKER) {
+            g->mode = MODE_DLC_MENU;
+            return;
+        }
         eng->running = false;
         return;
     }
@@ -1344,55 +1518,308 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
     }
 
     if (g->mode == MODE_DLC_MENU) {
+        if (eng->input.left_pressed && !(g->dlc_tier == 2 && g->dlc_cursor == 4)) {
+            g->dlc_tier = (g->dlc_tier + 4) % 5; emp_play_sfx(eng, EMP_SFX_LAND);
+        }
+        if (eng->input.right_pressed && !(g->dlc_tier == 2 && g->dlc_cursor == 4)) {
+            g->dlc_tier = (g->dlc_tier + 1) % 5; emp_play_sfx(eng, EMP_SFX_LAND);
+        }
         if (eng->input.up_pressed) { g->dlc_cursor = (g->dlc_cursor + 5) % 6; emp_play_sfx(eng, EMP_SFX_LAND); }
         if (eng->input.down_pressed) { g->dlc_cursor = (g->dlc_cursor + 1) % 6; emp_play_sfx(eng, EMP_SFX_LAND); }
-        for (int i = 0; i < 6; i++) {
-            if (ui_hit(eng, 250, 294 + i * 29, 460, 24)) {
-                g->dlc_cursor = i;
-                if (eng->input.mouse_left_pressed) eng->input.enter_pressed = true;
+
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_TITLE; return; }
+            for (int t = 0; t < 5; t++) {
+                if (ui_hit(eng, 70 + t * 166, 200, 158, 28)) {
+                    g->dlc_tier = t; emp_play_sfx(eng, EMP_SFX_LAND); return;
+                }
             }
         }
-        if (g->dlc_cursor == 4 && g->dlc_unlocked && g->mega_max_level > 0) {
-            if (eng->input.left_pressed && g->mega_selected > 0) g->mega_selected--;
-            if (eng->input.right_pressed && g->mega_selected < g->mega_max_level) g->mega_selected++;
+        for (int i = 0; i < 6; i++) {
+            int ry = (i < 5) ? (244 + i * 38) : 444;
+            int rx = (i < 5) ? 140 : 340;
+            int rw = (i < 5) ? 680 : 280;
+            if (ui_hit(eng, rx, ry, rw, 32)) {
+                g->dlc_cursor = i;
+                if (eng->input.mouse_left_pressed) {
+                    if (g->dlc_tier == 2 && i == 4 && g->dlc_unlocked) {
+                        if (eng->input.mouse_x < 210 && g->mega_selected > 0) { g->mega_selected--; emp_play_sfx(eng, EMP_SFX_LAND); return; }
+                        if (eng->input.mouse_x > 750 && g->mega_selected < g->mega_max_level) { g->mega_selected++; emp_play_sfx(eng, EMP_SFX_LAND); return; }
+                    }
+                    eng->input.enter_pressed = true;
+                }
+            }
+        }
+        if (g->dlc_tier == 2 && g->dlc_cursor == 4 && g->dlc_unlocked && g->mega_max_level > 0) {
+            if (eng->input.left_pressed && g->mega_selected > 0) { g->mega_selected--; emp_play_sfx(eng, EMP_SFX_LAND); }
+            if (eng->input.right_pressed && g->mega_selected < g->mega_max_level) { g->mega_selected++; emp_play_sfx(eng, EMP_SFX_LAND); }
         }
         if (eng->input.enter_pressed || eng->input.jump_pressed) {
-            if (g->dlc_cursor == 5) {
-                g->mode = MODE_TITLE;
-            } else if (!g->dlc_unlocked) {
-                emp_play_sfx(eng, EMP_SFX_HURT);
-            } else if (g->dlc_cursor == 0) {
-                g->hero_skin = (g->hero_skin + 1) % 3;
-                emp_play_sfx(eng, EMP_SFX_STAR);
-            } else if (g->dlc_cursor == 1) {
-                g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false; g->in_sublevel = false;
-                g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
-                g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
-                g->boss_rush_timer = 0.0f;
-                load_boss_rush_wave(g, eng, 0);
-                g->mode = MODE_PLAYING;
-                emp_play_sfx(eng, EMP_SFX_STAR);
-            } else if (g->dlc_cursor == 2) {
-                g->speedrun_mode = !g->speedrun_mode;
-                emp_play_sfx(eng, EMP_SFX_COIN);
-            } else if (g->dlc_cursor == 3) {
-                g->endless_mode = true; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
-                g->endless_wave = 1;
-                g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
-                g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
-                g->speedrun_timer = 0.0f;
-                load_level(g, eng, 0);
-                g->mode = MODE_PLAYING;
-                emp_play_sfx(eng, EMP_SFX_STAR);
-            } else if (g->dlc_cursor == 4) {
-                g->mega_mode = true; g->endless_mode = false; g->daily_mode = false; g->ed_testing = false; g->boss_rush_mode = false; g->in_sublevel = false;
-                g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
-                g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
-                g->speedrun_timer = 0.0f;
-                load_level(g, eng, g->mega_selected);
-                g->mode = MODE_PLAYING;
-                emp_play_sfx(eng, EMP_SFX_STAR);
+            if (g->dlc_cursor == 5) { g->mode = MODE_TITLE; return; }
+            if (!g->dlc_unlocked) { emp_play_sfx(eng, EMP_SFX_HURT); return; }
+            int c = g->dlc_cursor;
+            g->endless_mode = false; g->mega_mode = false; g->daily_mode = false; g->ed_testing = false;
+            g->boss_rush_mode = false; g->in_sublevel = false; g->roguelite_mode = false; g->weekly_mode = false;
+            g->kart_mode = false; g->story_act = 0;
+            if (g->dlc_tier == 0) {
+                if (c < 4) { start_story_act(g, eng, c + 1); emp_play_sfx(eng, EMP_SFX_STAR); }
+                else { g->codex_page = 0; g->mode = MODE_CODEX; emp_play_sfx(eng, EMP_SFX_COIN); }
+            } else if (g->dlc_tier == 1) {
+                if (c == 0) { g->mode = MODE_ONLINE; emp_play_sfx(eng, EMP_SFX_COIN); }
+                else if (c <= 3) { g->online_gamemode = c - 1; g->mode = MODE_ONLINE; emp_play_sfx(eng, EMP_SFX_COIN); }
+                else {
+                    g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                    g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0; g->boss_rush_timer = 0.0f;
+                    load_boss_rush_wave(g, eng, 0);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+                }
+            } else if (g->dlc_tier == 2) {
+                if (c == 0) { g->mode = MODE_PROC_GEN; emp_play_sfx(eng, EMP_SFX_COIN); }
+                else if (c == 1) {
+                    g->roguelite_mode = true; g->roguelite_floor = 1;
+                    g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                    g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                    load_proc_level(g, eng, (uint32_t)time(NULL) + 101u, 0, 1, 1, 1, false, g->rhythm_mode);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+                } else if (c == 2) {
+                    g->pg_mutator = (g->pg_mutator + 1) % 4; emp_play_sfx(eng, EMP_SFX_POWERUP);
+                } else if (c == 3) {
+                    g->weekly_mode = true;
+                    int wk = (int)(time(NULL) / 604800) + 777;
+                    g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                    g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                    load_proc_level(g, eng, (uint32_t)wk, wk % 5, 2, 1, 2, true, g->rhythm_mode);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+                } else if (c == 4) {
+                    g->mega_mode = true;
+                    g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+                    g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0; g->speedrun_timer = 0.0f;
+                    load_level(g, eng, g->mega_selected);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+                }
+            } else if (g->dlc_tier == 3) {
+                if (c == 0) {
+                    g->hearts = 3; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                    load_kart_level(g, eng);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+                } else if (c == 1) {
+                    g->pet_id = (g->pet_id + 1) % 4; emp_play_sfx(eng, EMP_SFX_POWERUP);
+                } else if (c == 2) {
+                    g->wall_jump_enabled = !g->wall_jump_enabled; emp_play_sfx(eng, EMP_SFX_COIN);
+                } else if (c == 3) {
+                    g->speedrun_mode = !g->speedrun_mode; emp_play_sfx(eng, EMP_SFX_COIN);
+                } else if (c == 4) {
+                    g->mode = MODE_BOSS_MAKER; emp_play_sfx(eng, EMP_SFX_COIN);
+                }
+            } else if (g->dlc_tier == 4) {
+                if (c == 0) {
+                    g->arc_x = 180.0f; g->arc_y = 260.0f; g->arc_vy = 0.0f;
+                    g->arc_tx = 720.0f; g->arc_ty = 240.0f; g->arc_score = 0;
+                    g->mode = MODE_ARCADE; emp_play_sfx(eng, EMP_SFX_COIN);
+                } else if (c == 1) {
+                    g->hero_skin = (g->hero_skin + 1) % 7; emp_play_sfx(eng, EMP_SFX_STAR);
+                } else if (c == 2) {
+                    g->rhythm_mode = !g->rhythm_mode; emp_play_sfx(eng, EMP_SFX_COIN);
+                } else if (c == 3) {
+                    g->mode = MODE_JUKEBOX; emp_play_sfx(eng, EMP_SFX_COIN);
+                } else if (c == 4) {
+                    g->mod_count = emp_list_mods(eng, g->mod_names);
+                    g->mod_selected = 0;
+                    g->mode = MODE_MODS; emp_play_sfx(eng, EMP_SFX_COIN);
+                }
             }
+        }
+        return;
+    }
+
+    if (g->mode == MODE_ONLINE) {
+        if (eng->input.typed_char >= '0' && eng->input.typed_char <= '9') {
+            if (g->online_ip_len < 30) { g->online_ip[g->online_ip_len++] = eng->input.typed_char; g->online_ip[g->online_ip_len] = '\0'; }
+        } else if (eng->input.typed_char == '.') {
+            if (g->online_ip_len < 30) { g->online_ip[g->online_ip_len++] = '.'; g->online_ip[g->online_ip_len] = '\0'; }
+        } else if (eng->input.typed_char == '\b' && g->online_ip_len > 0) {
+            g->online_ip[--g->online_ip_len] = '\0';
+        }
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            if (ui_hit(eng, 160, 224, 300, 34)) {
+                emp_upnp_forward(g->online_port, g->upnp_ext_ip, sizeof(g->upnp_ext_ip), g->upnp_status, sizeof(g->upnp_status));
+                emp_play_sfx(eng, EMP_SFX_POWERUP); return;
+            }
+            if (ui_hit(eng, 490, 224, 300, 34)) {
+                g->online_gamemode = (g->online_gamemode + 1) % 3; emp_play_sfx(eng, EMP_SFX_COIN); return;
+            }
+            if (ui_hit(eng, 160, 276, 300, 36)) {
+                g->online_is_host = true;
+                g->online_active = emp_net_host(g->online_port);
+                if (g->online_active) {
+                    snprintf(g->upnp_status, sizeof(g->upnp_status), "HOSTING UDP:%u", g->online_port);
+                    emp_play_sfx(eng, EMP_SFX_STAR);
+                } else { emp_play_sfx(eng, EMP_SFX_HURT); }
+                return;
+            }
+            if (ui_hit(eng, 490, 276, 300, 36)) {
+                g->online_is_host = false;
+                g->online_active = emp_net_join(g->online_ip, g->online_port);
+                if (g->online_active) {
+                    snprintf(g->upnp_status, sizeof(g->upnp_status), "JOINED %s:%u", g->online_ip, g->online_port);
+                    emp_play_sfx(eng, EMP_SFX_STAR);
+                } else { emp_play_sfx(eng, EMP_SFX_HURT); }
+                return;
+            }
+            if (ui_hit(eng, 260, 392, 440, 40)) {
+                g->hearts = 4; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+                g->net_peer_seen = false;
+                load_level(g, eng, g->selected_level);
+                g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR); return;
+            }
+        }
+        if (eng->input.enter_pressed) {
+            g->hearts = 4; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+            load_level(g, eng, g->selected_level);
+            g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+        }
+        return;
+    }
+
+    if (g->mode == MODE_PROC_GEN) {
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            if (ui_hit(eng, 180, 224, 280, 30)) { g->pg_seed = (g->pg_seed * 1103515245 + 12345) & 0x7FFF; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 490, 224, 280, 30)) { g->pg_biome = (g->pg_biome + 1) % 5; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 180, 266, 280, 30)) { g->pg_diff = (g->pg_diff + 1) % 3; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 490, 266, 280, 30)) { g->pg_vert = (g->pg_vert + 1) % 3; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 180, 308, 280, 30)) { g->pg_dens = (g->pg_dens + 1) % 3; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 490, 308, 280, 30)) { g->pg_mutator = (g->pg_mutator + 1) % 4; emp_play_sfx(eng, EMP_SFX_POWERUP); return; }
+            if (ui_hit(eng, 180, 350, 590, 30)) { g->pg_blender = !g->pg_blender; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 260, 400, 440, 40)) { eng->input.enter_pressed = true; }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            g->hearts = 3 + ((g->shop_flags & SHOP_EXTRA_HEART) ? 1 : 0);
+            g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+            load_proc_level(g, eng, (uint32_t)g->pg_seed, g->pg_biome, g->pg_diff, g->pg_vert, g->pg_dens, g->pg_blender, g->rhythm_mode);
+            g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
+        }
+        return;
+    }
+
+    if (g->mode == MODE_ROGUELITE_DRAFT) {
+        if (eng->input.mouse_left_pressed) {
+            for (int i = 0; i < 3; i++) {
+                if (ui_hit(eng, 180, 240 + i * 56, 600, 44)) {
+                    if (i == 0) g->hearts++;
+                    else if (i == 1) g->shop_flags |= SHOP_RAPID_BLASTER;
+                    else g->shop_flags |= SHOP_TRIPLE_JUMP;
+                    g->roguelite_floor++;
+                    load_proc_level(g, eng, (uint32_t)time(NULL) + (uint32_t)g->roguelite_floor * 97u, g->roguelite_floor % 5,
+                                    (g->roguelite_floor > 3) ? 2 : 1, 1, 2, g->roguelite_floor % 2 == 0, g->rhythm_mode);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_POWERUP); return;
+                }
+            }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            g->hearts++;
+            g->roguelite_floor++;
+            load_proc_level(g, eng, (uint32_t)time(NULL) + (uint32_t)g->roguelite_floor * 97u, g->roguelite_floor % 5, 1, 1, 2, true, g->rhythm_mode);
+            g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_POWERUP);
+        }
+        return;
+    }
+
+    if (g->mode == MODE_CODEX) {
+        if (eng->input.left_pressed && g->codex_page > 0) { g->codex_page--; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.right_pressed && g->codex_page < 4) { g->codex_page++; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            if (ui_hit(eng, 200, 410, 160, 30) && g->codex_page > 0) { g->codex_page--; emp_play_sfx(eng, EMP_SFX_LAND); }
+            if (ui_hit(eng, 600, 410, 160, 30) && g->codex_page < 4) { g->codex_page++; emp_play_sfx(eng, EMP_SFX_LAND); }
+        }
+        return;
+    }
+
+    if (g->mode == MODE_ARCADE) {
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            for (int t = 0; t < 3; t++) {
+                if (ui_hit(eng, 180 + t * 205, 198, 190, 28)) {
+                    g->arcade_game = t; g->arc_x = 180.0f; g->arc_y = 290.0f; g->arc_vy = 0.0f;
+                    g->arc_tx = 720.0f; g->arc_ty = 270.0f; g->arc_score = 0;
+                    emp_play_sfx(eng, EMP_SFX_COIN); return;
+                }
+            }
+        }
+        if (g->arcade_game == 0) {
+            g->arc_vy += 420.0f * dt;
+            if (eng->input.jump_pressed || eng->input.mouse_left_pressed) { g->arc_vy = -190.0f; emp_play_sfx(eng, EMP_SFX_JUMP); }
+            g->arc_y += g->arc_vy * dt;
+            if (g->arc_y < 236.0f) g->arc_y = 236.0f;
+            if (g->arc_y > 410.0f) { g->arc_y = 300.0f; g->arc_vy = 0.0f; g->arc_score = 0; }
+            g->arc_tx -= 180.0f * dt;
+            if (g->arc_tx < 160.0f) { g->arc_tx = 760.0f; g->arc_ty = 250.0f + (float)(rand() % 130); g->arc_score += 10; emp_play_sfx(eng, EMP_SFX_COIN); }
+        } else if (g->arcade_game == 1) {
+            if (eng->input.left) g->arc_x -= 220.0f * dt;
+            if (eng->input.right) g->arc_x += 220.0f * dt;
+            if (g->arc_x < 170.0f) g->arc_x = 170.0f;
+            if (g->arc_x > 760.0f) g->arc_x = 760.0f;
+            g->arc_tx += sinf(eng->time * 3.0f) * 140.0f * dt;
+            if (eng->input.shoot_pressed || eng->input.jump_pressed) {
+                if (fabsf(g->arc_x - g->arc_tx) < 48.0f) { g->arc_score += 25; g->arc_tx = 220.0f + (float)(rand() % 500); emp_play_sfx(eng, EMP_SFX_SQUISH); }
+                else emp_play_sfx(eng, EMP_SFX_SHOOT);
+            }
+        } else {
+            g->arc_vy += 380.0f * dt;
+            g->arc_y += g->arc_vy * dt;
+            g->arc_x += sinf(eng->time * 4.0f) * 120.0f * dt;
+            if (g->arc_y > 410.0f) {
+                g->arc_y = 240.0f; g->arc_vy = 0.0f; g->arc_score += 15; emp_play_sfx(eng, EMP_SFX_COIN);
+            }
+        }
+        return;
+    }
+
+    if (g->mode == MODE_JUKEBOX) {
+        if (eng->input.up_pressed) { g->jukebox_track = (g->jukebox_track + 4) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.down_pressed) { g->jukebox_track = (g->jukebox_track + 1) % 5; emp_play_sfx(eng, EMP_SFX_LAND); }
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            for (int i = 0; i < 5; i++) {
+                if (ui_hit(eng, 200, 240 + i * 38, 560, 32)) {
+                    g->jukebox_track = i;
+                    emp_play_sfx(eng, (EmpSfxId)(i % 6)); return;
+                }
+            }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) emp_play_sfx(eng, EMP_SFX_STAR);
+        return;
+    }
+
+    if (g->mode == MODE_MODS) {
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            if (ui_hit(eng, 640, 200, 160, 28)) { g->mod_count = emp_list_mods(eng, g->mod_names); emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            for (int i = 0; i < g->mod_count; i++) {
+                if (ui_hit(eng, 180, 244 + i * 32, 600, 26)) {
+                    g->mod_selected = i;
+                    load_proc_level(g, eng, (uint32_t)(9000 + i * 31), i % 5, 1, 1, 1, false, g->rhythm_mode);
+                    snprintf(g->level_name, sizeof(g->level_name), "MOD: %s", g->mod_names[i]);
+                    g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR); return;
+                }
+            }
+        }
+        return;
+    }
+
+    if (g->mode == MODE_BOSS_MAKER) {
+        if (eng->input.mouse_left_pressed) {
+            if (ui_hit(eng, 40, 470, 120, 30)) { g->mode = MODE_DLC_MENU; return; }
+            if (ui_hit(eng, 200, 246, 560, 34)) { g->custom_boss_hp = 5 + ((g->custom_boss_hp - 5 + 5) % 25); emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 200, 294, 560, 34)) { g->custom_boss_spd = (g->custom_boss_spd % 3) + 1; emp_play_sfx(eng, EMP_SFX_COIN); return; }
+            if (ui_hit(eng, 260, 370, 440, 42)) { eng->input.enter_pressed = true; }
+        }
+        if (eng->input.enter_pressed || eng->input.jump_pressed) {
+            g->hearts = 4; g->score = 0; g->coins_collected = 0; g->empathy_defeated = 0;
+            load_custom_boss_level(g, eng);
+            g->mode = MODE_PLAYING; emp_play_sfx(eng, EMP_SFX_STAR);
         }
         return;
     }
@@ -1501,6 +1928,14 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         return;
     }
 
+    if (g->dialogue_active) {
+        if (eng->input.enter_pressed || eng->input.jump_pressed || eng->input.mouse_left_pressed) {
+            g->dialogue_active = false;
+            emp_play_sfx(eng, EMP_SFX_COIN);
+        }
+        return;
+    }
+
     if (eng->input.restart_pressed) {
         load_level(g, eng, g->level_idx);
         return;
@@ -1509,12 +1944,55 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
     if (g->speedrun_mode) g->speedrun_timer += dt;
     if (g->boss_rush_mode) g->boss_rush_timer += dt;
 
-    /* DLC Perks: G = Cycle Skins (Classic / Golden / Shades), B = Boss Rush Warp */
+    /* Online UDP NetPacket Sync */
+    if (g->online_active && emp_net_active()) {
+        NetPacket pkt;
+        pkt.magic = 0x484A4233u;
+        pkt.x = g->player.x;
+        pkt.y = g->player.y;
+        pkt.facing = g->player.facing;
+        pkt.score = g->score;
+        pkt.mode_tag = g->online_gamemode;
+        emp_net_send(&pkt, (int)sizeof(pkt));
+        NetPacket rpkt;
+        while (emp_net_recv(&rpkt, (int)sizeof(rpkt)) == (int)sizeof(rpkt)) {
+            if (rpkt.magic == 0x484A4233u) {
+                g->net_peer_x = rpkt.x;
+                g->net_peer_y = rpkt.y;
+                g->net_peer_facing = rpkt.facing;
+                g->net_peer_score = rpkt.score;
+                g->net_peer_seen = true;
+            }
+        }
+    }
+
+    /* Companion Pet Follow & Ability */
+    if (g->pet_id > 0) {
+        float tx = g->player.x - (float)g->player.facing * 42.0f;
+        float ty = g->player.y - 14.0f + sinf(eng->time * 4.5f) * 6.0f;
+        g->pet_x += (tx - g->pet_x) * fminf(1.0f, dt * 6.0f);
+        g->pet_y += (ty - g->pet_y) * fminf(1.0f, dt * 6.0f);
+        if (g->pet_cd > 0.0f) g->pet_cd -= dt;
+        if (g->pet_id == 1 && g->pet_cd <= 0.0f && g->shot_count < MAX_SHOTS) {
+            for (int i = 0; i < g->enemy_count; i++) {
+                if (!g->enemies[i].dead && fabsf(g->enemies[i].x - g->pet_x) < 280.0f) {
+                    PickleShot *sh = &g->shots[g->shot_count++];
+                    sh->x = g->pet_x; sh->y = g->pet_y;
+                    sh->vx = (g->enemies[i].x > g->pet_x ? 1.0f : -1.0f) * 460.0f;
+                    sh->vy = -90.0f; sh->life = 1.6f;
+                    g->pet_cd = 1.4f;
+                    break;
+                }
+            }
+        }
+    }
+
+    /* DLC Perks: G = Cycle Skins (0..6), B = Boss Rush Warp */
     if (g->dlc_unlocked) {
         if (eng->input.golden_pressed) {
-            g->hero_skin = (g->hero_skin + 1) % 3;
+            g->hero_skin = (g->hero_skin + 1) % 7;
             emp_play_sfx(eng, EMP_SFX_STAR);
-            const char *snames[3] = { "CLASSIC SKIN", "GOLDEN JELLY ON!", "SUNGLASSES HANDSOME!" };
+            static const char *snames[7] = { "CLASSIC", "GOLDEN JELLY", "SHADES", "CYBER", "NINJA", "ASTRO", "CROWN" };
             add_popup(g, g->player.x + 24.0f, g->player.y - 16.0f, snames[g->hero_skin]);
         }
         if (eng->input.boss_rush_pressed) {
@@ -1528,11 +2006,14 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         }
     }
 
-    /* Moving & Crumbling Platforms */
+    /* Moving, Crumbling & Rhythm Platforms */
+    bool rhythm_off = (((int)floorf(eng->time * 1.25f)) % 2) == 1;
     for (int i = 0; i < g->platform_count; i++) {
         Platform *pl = &g->platforms[i];
         emp_spring_step(&pl->jelly, 0.0f, 280.0f, 12.0f, dt);
-        if (pl->style == TILE_MOVING) {
+        if (pl->style == TILE_RHYTHM) {
+            pl->broken = rhythm_off;
+        } else if (pl->style == TILE_MOVING) {
             pl->move_phase += dt * 1.8f;
             pl->x = pl->base_x + sinf(pl->move_phase) * pl->move_dx;
             pl->y = pl->base_y + cosf(pl->move_phase) * pl->move_dy;
@@ -1610,10 +2091,25 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         }
 
         float max_spd = p->star > 0.0f ? 400.0f : 325.0f;
+        if (g->pg_mutator == 2) max_spd *= 1.35f;
+        if (g->kart_mode) max_spd = 480.0f;
         float accel = p->grounded ? 2500.0f : 2000.0f;
         float fric  = p->grounded ? 2100.0f : 220.0f;
+        if (p->grounded) {
+            for (int i = 0; i < g->platform_count; i++) {
+                Platform *pl = &g->platforms[i];
+                if (!pl->broken && pl->style == TILE_ICE &&
+                    p->x + p->w > pl->x && p->x < pl->x + pl->w && fabsf((p->y + p->h) - pl->y) < 6.0f) {
+                    fric = 180.0f;
+                    break;
+                }
+            }
+        }
 
-        if (in_left && !in_right) {
+        if (g->kart_mode && !is_p2) {
+            p->vx = 430.0f;
+            p->facing = 1;
+        } else if (in_left && !in_right) {
             p->vx -= accel * dt;
             if (p->vx < -max_spd) p->vx = -max_spd;
             p->facing = -1;
@@ -1630,8 +2126,9 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             p->walk_phase += dt * 13.0f;
         }
 
+        float jump_v = (g->pg_mutator == 3) ? -920.0f : -780.0f;
         if (p->jump_buf > 0.0f && p->coyote > 0.0f) {
-            p->vy = -780.0f;
+            p->vy = jump_v;
             p->grounded = false;
             p->coyote = 0.0f;
             p->jump_buf = 0.0f;
@@ -1639,6 +2136,13 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             p->sx.val = 0.74f; p->sy.val = 1.32f;
             emp_play_sfx(eng, EMP_SFX_JUMP);
             spawn_particles(g, p->x + p->w * 0.5f, p->y + p->h, 3, 6, 110.0f);
+        } else if (in_jpress && !p->grounded && g->wall_jump_enabled && (in_left || in_right)) {
+            p->vy = -740.0f;
+            p->vx = in_left ? 300.0f : -300.0f;
+            p->jump_buf = 0.0f;
+            p->sx.val = 0.72f; p->sy.val = 1.32f;
+            emp_play_sfx(eng, EMP_SFX_BOING);
+            spawn_particles(g, p->x + p->w * 0.5f, p->y + p->h * 0.5f, 3, 8, 130.0f);
         } else if (in_jpress && !p->grounded && p->air_jumps > 0) {
             p->air_jumps--;
             p->vy = -720.0f;
@@ -1648,7 +2152,7 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
             spawn_particles(g, p->x + p->w * 0.5f, p->y + p->h, 0, 10, 140.0f);
         }
 
-        float grav = 1280.0f;
+        float grav = (g->pg_mutator == 1) ? 760.0f : 1280.0f;
         if (!in_jump && p->vy < -280.0f) grav = 1750.0f;
         p->vy += grav * dt;
         if (p->vy > 920.0f) p->vy = 920.0f;
@@ -2070,7 +2574,15 @@ static void game_update(EmpEngine *eng, float dt, void *user) {
         }
         write_save(g, eng);
         spawn_particles(g, g->flag_x, g->flag_y - 120.0f, 0, 24, 240.0f);
-        if (g->endless_mode || g->daily_mode) {
+        if (g->roguelite_mode) {
+            g->mode = MODE_ROGUELITE_DRAFT;
+        } else if (g->story_act > 0 && g->story_act < 3) {
+            start_story_act(g, eng, g->story_act + 1);
+        } else if (g->story_act == 3 || g->story_act == 4) {
+            g->story_act = 0; g->mode = MODE_VICTORY; g->credits_scroll = 0.0f;
+        } else if (g->weekly_mode || g->kart_mode) {
+            g->mode = MODE_LEVEL_CLEAR;
+        } else if (g->endless_mode || g->daily_mode) {
             g->mode = MODE_LEVEL_CLEAR;
         } else if (g->mega_mode) {
             if (g->level_idx < TOTAL_MEGA_LEVELS - 1) g->mode = MODE_LEVEL_CLEAR;
@@ -2184,7 +2696,12 @@ static void game_render(EmpEngine *eng, void *user) {
 
     for (int i = 0; i < g->platform_count; i++) {
         const Platform *pl = &g->platforms[i];
-        if (pl->broken) continue;
+        if (pl->broken) {
+            if (pl->style == TILE_RHYTHM) {
+                emp_draw_sprite_tiled_world(eng, &s->tile_rhythm_off, pl->x, pl->y, pl->w, pl->h);
+            }
+            continue;
+        }
         TileStyle st = pl->used ? TILE_USED : pl->style;
         float jx = (pl->style == TILE_CRUMBLE && pl->crumbling) ? (((int)(eng->time * 45.0f) & 1) ? 3.0f : -3.0f) : 0.0f;
         emp_draw_sprite_tiled_world(eng, &s->tile[st], pl->x + jx, pl->y + pl->jelly.val, pl->w, pl->h);
@@ -2275,13 +2792,30 @@ static void game_render(EmpEngine *eng, void *user) {
         }
     }
 
+    /* Online Peer Hero */
+    if (g->online_active && g->net_peer_seen) {
+        emp_draw_sprite_scaled_world(eng, &s->p2_idle, g->net_peer_x + 24.0f, g->net_peer_y + 57.0f,
+                                     1.0f, 1.0f, g->net_peer_facing < 0, 220);
+    }
+
+    /* Companion Pet */
+    if (g->pet_id > 0) {
+        const EmpSprite *pspr = (g->pet_id == 1) ? &s->pet_pickle : ((g->pet_id == 2) ? &s->pet_fairy : &s->pet_pup);
+        emp_draw_sprite_world(eng, pspr, g->pet_x, g->pet_y, false);
+    }
+
     /* Player 1 */
     const Player *p = &g->player;
     bool blink_hide = (p->invuln > 0.0f) && ((((int)(eng->time * 16.0f)) & 1) == 0);
     if (!blink_hide) {
         const EmpSprite *hspr = &s->hero_idle;
-        if (p->star > 0.0f || g->hero_skin == 1) hspr = &s->hero_star;
+        if (g->kart_mode) hspr = &s->kart_jelly;
+        else if (p->star > 0.0f || g->hero_skin == 1) hspr = &s->hero_star;
         else if (g->hero_skin == 2) hspr = &s->hero_shades;
+        else if (g->hero_skin == 3) hspr = &s->skin_cyber;
+        else if (g->hero_skin == 4) hspr = &s->skin_ninja;
+        else if (g->hero_skin == 5) hspr = &s->skin_astro;
+        else if (g->hero_skin == 6) hspr = &s->skin_crown;
         else if (!p->grounded) hspr = &s->hero_jump;
         else if (fabsf(p->vx) > 25.0f) hspr = (((int)p->walk_phase) & 1) ? &s->hero_run1 : &s->hero_run2;
 
@@ -2291,6 +2825,15 @@ static void game_render(EmpEngine *eng, void *user) {
             p->sx.val, p->sy.val,
             p->facing < 0, 255
         );
+    }
+
+    if (g->dialogue_active && g->mode == MODE_PLAYING) {
+        emp_draw_rect_alpha(eng, 60, VIEW_H - 130, VIEW_W - 120, 104, 0xE80F172Au);
+        const EmpSprite *npc = (g->dialogue_speaker == 1) ? &s->npc_chef : &s->npc_mayor;
+        emp_draw_sprite(eng, npc, 82.0f, (float)(VIEW_H - 114), false);
+        emp_draw_text(eng, &s->font_atlas, g->dialogue_speaker == 1 ? "CHEF BERRY:" : "MAYOR PICKLE:", 164, VIEW_H - 112, 1);
+        emp_draw_text(eng, &s->font_atlas, g->dialogue_text, 164, VIEW_H - 84, 1);
+        emp_draw_text(eng, &s->font_atlas, "[CLICK OR PRESS SPACE/ENTER TO CONTINUE]", 164, VIEW_H - 50, 1);
     }
 
     for (int i = 0; i < g->particle_count; i++) {
@@ -2503,38 +3046,172 @@ static void game_render(EmpEngine *eng, void *user) {
             }
             emp_draw_text_centered(eng, &s->font_atlas, "CLICK OR PRESS ENTER TO RETURN", VIEW_W / 2, 476, 1);
         } else if (g->mode == MODE_DLC_MENU) {
-            emp_draw_text_centered(eng, &s->font_atlas,
-                g->dlc_unlocked ? "DLC MANAGER - ALL DLC ACTIVE!" : "DLC MANAGER - REDEEM A DLC CODE FIRST!",
-                VIEW_W / 2, 266, 1);
-
-            static const char *SKIN_NAMES[3] = { "CLASSIC", "GOLDEN JELLY", "SUNGLASSES" };
-            char skin_lbl[64], spd_lbl[64], mega_lbl[64];
-            snprintf(skin_lbl, sizeof(skin_lbl), "HERO SKIN: [%s]", !g->dlc_unlocked ? "LOCKED" : SKIN_NAMES[g->hero_skin]);
-            snprintf(spd_lbl, sizeof(spd_lbl), "SPEEDRUN TIMER: [%s]", !g->dlc_unlocked ? "LOCKED" : (g->speedrun_mode ? "ON" : "OFF"));
-            if (g->dlc_unlocked) {
-                snprintf(mega_lbl, sizeof(mega_lbl), "MEGA PACK: LVL %d/%d", g->mega_selected + 1, TOTAL_MEGA_LEVELS);
-            } else {
-                snprintf(mega_lbl, sizeof(mega_lbl), "MEGA PACK 2500 LVLS: [LOCKED]");
+            static const char *TIER_TABS[5] = { "1:STORY", "2:ONLINE", "3:PROC+ROGU", "4:VEH+PETS", "5:ARCADE+" };
+            for (int t = 0; t < 5; t++) {
+                bool tsel = (g->dlc_tier == t);
+                emp_draw_rect_alpha(eng, 70 + t * 166, 200, 158, 28, tsel ? 0xE0EC4899u : 0xB01E293Bu);
+                emp_draw_text_centered(eng, &s->font_atlas, TIER_TABS[t], 70 + t * 166 + 79, 206, 1);
             }
-            const char *ditems[6] = {
-                skin_lbl,
-                g->dlc_unlocked ? "LAUNCH BOSS RUSH GAUNTLET (5 BOSSES)" : "BOSS RUSH GAUNTLET: [LOCKED]",
-                spd_lbl,
-                g->dlc_unlocked ? "LAUNCH ENDLESS MODE" : "ENDLESS MODE: [LOCKED]",
-                mega_lbl,
-                "BACK TO MAIN MENU"
-            };
+            static const char *SKIN_NAMES[7] = { "CLASSIC", "GOLDEN", "SHADES", "CYBER", "NINJA", "ASTRO", "CROWN" };
+            static const char *PET_NAMES[4] = { "NONE", "MINI PICKLE", "COIN FAIRY", "SHIELD PUP" };
+            static const char *MUT_NAMES[4] = { "NONE", "LOW GRAV", "TURBO", "MEGA JUMP" };
+            char d0[72], d1[72], d2[72], d3[72], d4[72];
+            if (!g->dlc_unlocked) {
+                snprintf(d0, sizeof(d0), "REDEEM A DLC CODE IN MAIN MENU TO UNLOCK ALL 25 DLCS!");
+                snprintf(d1, sizeof(d1), "[LOCKED]"); snprintf(d2, sizeof(d2), "[LOCKED]");
+                snprintf(d3, sizeof(d3), "[LOCKED]"); snprintf(d4, sizeof(d4), "[LOCKED]");
+            } else if (g->dlc_tier == 0) {
+                snprintf(d0, sizeof(d0), "DLC 1: STORY ACT 1 - PICKLE INVASION");
+                snprintf(d1, sizeof(d1), "DLC 2: STORY ACT 2 - CHEF BERRY'S KITCHEN");
+                snprintf(d2, sizeof(d2), "DLC 3: STORY ACT 3 - EMPATHY CITADEL FINALE");
+                snprintf(d3, sizeof(d3), "DLC 4: MINT JELLY SIDE STORY (ACT 4)");
+                snprintf(d4, sizeof(d4), "DLC 5: LOST LORE CODEX (5 CHAPTERS)");
+            } else if (g->dlc_tier == 1) {
+                snprintf(d0, sizeof(d0), "DLC 6: UPNP AUTO PORT-FORWARD & LOBBY");
+                snprintf(d1, sizeof(d1), "DLC 7: ONLINE CO-OP CAMPAIGN");
+                snprintf(d2, sizeof(d2), "DLC 8: ONLINE PVP SPEED RACE");
+                snprintf(d3, sizeof(d3), "DLC 9: ONLINE ARENA BRAWL");
+                snprintf(d4, sizeof(d4), "DLC 10: BOSS RUSH GAUNTLET (5 BOSSES)");
+            } else if (g->dlc_tier == 2) {
+                snprintf(d0, sizeof(d0), "DLC 11: PROCEDURAL LEVEL STUDIO");
+                snprintf(d1, sizeof(d1), "DLC 12: JELLY DESCENT ROGUELITE");
+                snprintf(d2, sizeof(d2), "DLC 13: CHAOS MUTATOR [%s]", MUT_NAMES[g->pg_mutator]);
+                snprintf(d3, sizeof(d3), "DLC 14: WEEKLY MARATHON SEED");
+                snprintf(d4, sizeof(d4), "DLC 15: MEGA PACK < LVL %d/%d >", g->mega_selected + 1, TOTAL_MEGA_LEVELS);
+            } else if (g->dlc_tier == 3) {
+                snprintf(d0, sizeof(d0), "DLC 16: JELLY KART TURBO GP");
+                snprintf(d1, sizeof(d1), "DLC 17: COMPANION PET [%s]", PET_NAMES[g->pet_id]);
+                snprintf(d2, sizeof(d2), "DLC 18: WALL-JUMP & GRAPPLE [%s]", g->wall_jump_enabled ? "ON" : "OFF");
+                snprintf(d3, sizeof(d3), "DLC 19: ICE & SPEEDRUN TIMER [%s]", g->speedrun_mode ? "ON" : "OFF");
+                snprintf(d4, sizeof(d4), "DLC 20: CUSTOM BOSS MAKER");
+            } else {
+                snprintf(d0, sizeof(d0), "DLC 21: PICKLE ARCADE HALL (3 GAMES)");
+                snprintf(d1, sizeof(d1), "DLC 22: HERO WARDROBE [%s]", SKIN_NAMES[g->hero_skin]);
+                snprintf(d2, sizeof(d2), "DLC 23: BEAT-SYNC RHYTHM [%s]", g->rhythm_mode ? "ON" : "OFF");
+                snprintf(d3, sizeof(d3), "DLC 24: CHIPTUNE JUKEBOX");
+                snprintf(d4, sizeof(d4), "DLC 25: CUSTOM PACK LOADER (MODS/)");
+            }
+            const char *ditems[6] = { d0, d1, d2, d3, d4, "BACK TO MAIN MENU" };
             for (int i = 0; i < 6; i++) {
-                int iy = 294 + i * 29;
-                if (i == g->dlc_cursor) {
-                    emp_draw_rect_alpha(eng, VIEW_W / 2 - 230, iy - 4, 460, 24, 0xC0EC4899u);
-                    snprintf(buf, sizeof(buf), "> %s <", ditems[i]);
-                    emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, iy, 1);
-                } else {
-                    emp_draw_text_centered(eng, &s->font_atlas, ditems[i], VIEW_W / 2, iy, 1);
+                int ry = (i < 5) ? (244 + i * 38) : 444;
+                int rx = (i < 5) ? 140 : 340;
+                int rw = (i < 5) ? 680 : 280;
+                bool sel = (i == g->dlc_cursor);
+                emp_draw_rect_alpha(eng, rx, ry, rw, 32, sel ? 0xD8EC4899u : 0xB01E293Bu);
+                emp_draw_text_centered(eng, &s->font_atlas, ditems[i], VIEW_W / 2, ry + 8, 1);
+            }
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, ui_hit(eng, 40, 470, 120, 30) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_ONLINE) {
+            static const char *OMODES[3] = { "CO-OP CAMPAIGN", "PVP SPEED RACE", "ARENA BRAWL" };
+            emp_draw_text_centered(eng, &s->font_atlas, "ONLINE UPNP MULTIPLAYER LOBBY", VIEW_W / 2, 188, 1);
+            emp_draw_rect_alpha(eng, 160, 224, 300, 34, ui_hit(eng, 160, 224, 300, 34) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "UPNP AUTO PORT-FORWARD", 310, 233, 1);
+            emp_draw_rect_alpha(eng, 490, 224, 300, 34, ui_hit(eng, 490, 224, 300, 34) ? 0xD8EC4899u : 0xB01E293Bu);
+            snprintf(buf, sizeof(buf), "MODE: %s", OMODES[g->online_gamemode]);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, 640, 233, 1);
+            emp_draw_rect_alpha(eng, 160, 276, 300, 36, ui_hit(eng, 160, 276, 300, 36) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "HOST GAME (UDP 7777)", 310, 286, 1);
+            emp_draw_rect_alpha(eng, 490, 276, 300, 36, ui_hit(eng, 490, 276, 300, 36) ? 0xD8EC4899u : 0xB01E293Bu);
+            snprintf(buf, sizeof(buf), "JOIN IP: %s", g->online_ip);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, 640, 286, 1);
+            snprintf(buf, sizeof(buf), "STATUS: %s  |  EXT IP: %s", g->upnp_status, g->upnp_ext_ip[0] ? g->upnp_ext_ip : "LOCAL");
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 340, 1);
+            emp_draw_rect_alpha(eng, 260, 392, 440, 40, ui_hit(eng, 260, 392, 440, 40) ? 0xD8EC4899u : 0xB010B981u);
+            emp_draw_text_centered(eng, &s->font_atlas, "LAUNCH ONLINE MATCH!", VIEW_W / 2, 404, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, ui_hit(eng, 40, 470, 120, 30) ? 0xD8EC4899u : 0xB01E293Bu);
+            emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_PROC_GEN) {
+            static const char *BIOMES[5] = { "GRASSLAND", "ICE", "NEON", "VOLCANO", "RHYTHM" };
+            static const char *DIFFS[3] = { "CHILL", "NORMAL", "CHAOS" };
+            static const char *MUTS[4] = { "NONE", "LOW GRAV", "TURBO", "MEGA JUMP" };
+            emp_draw_text_centered(eng, &s->font_atlas, "PROCEDURAL LEVEL GENERATOR STUDIO", VIEW_W / 2, 188, 1);
+            snprintf(buf, sizeof(buf), "SEED: %d (CLICK)", g->pg_seed);
+            emp_draw_rect_alpha(eng, 180, 224, 280, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, 320, 231, 1);
+            snprintf(buf, sizeof(buf), "BIOME: %s", BIOMES[g->pg_biome]);
+            emp_draw_rect_alpha(eng, 490, 224, 280, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, 630, 231, 1);
+            snprintf(buf, sizeof(buf), "DIFFICULTY: %s", DIFFS[g->pg_diff]);
+            emp_draw_rect_alpha(eng, 180, 266, 280, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, 320, 273, 1);
+            snprintf(buf, sizeof(buf), "VERTICALITY: %d", g->pg_vert + 1);
+            emp_draw_rect_alpha(eng, 490, 266, 280, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, 630, 273, 1);
+            snprintf(buf, sizeof(buf), "ENEMY DENSITY: %d", g->pg_dens + 1);
+            emp_draw_rect_alpha(eng, 180, 308, 280, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, 320, 315, 1);
+            snprintf(buf, sizeof(buf), "MUTATOR: %s", MUTS[g->pg_mutator]);
+            emp_draw_rect_alpha(eng, 490, 308, 280, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, 630, 315, 1);
+            snprintf(buf, sizeof(buf), "BIOME BLENDER: %s", g->pg_blender ? "ON (MULTI-BIOME)" : "OFF");
+            emp_draw_rect_alpha(eng, 180, 350, 590, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 357, 1);
+            emp_draw_rect_alpha(eng, 260, 400, 440, 40, 0xD810B981u); emp_draw_text_centered(eng, &s->font_atlas, "GENERATE & PLAY!", VIEW_W / 2, 412, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_ROGUELITE_DRAFT) {
+            snprintf(buf, sizeof(buf), "JELLY DESCENT - FLOOR %d CLEAR! PICK A PERK:", g->roguelite_floor);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 196, 1);
+            static const char *PERKS[3] = { "+1 EXTRA HEART (HEAL)", "RAPID PICKLE BLASTER", "TRIPLE JET-JELLY JUMP" };
+            for (int i = 0; i < 3; i++) {
+                emp_draw_rect_alpha(eng, 180, 240 + i * 56, 600, 44, ui_hit(eng, 180, 240 + i * 56, 600, 44) ? 0xD8EC4899u : 0xB01E293Bu);
+                emp_draw_text_centered(eng, &s->font_atlas, PERKS[i], VIEW_W / 2, 254 + i * 56, 1);
+            }
+        } else if (g->mode == MODE_CODEX) {
+            static const char *CTITLES[5] = {
+                "CH 1: THE GREAT PICKLE RIFT", "CH 2: MAYOR PICKLE'S OATH",
+                "CH 3: CHEF BERRY'S SECRET SAUCE", "CH 4: MINT JELLY'S SHADOW", "CH 5: THE EMPATHY ENGINE"
+            };
+            static const char *CBODY[5] = {
+                "LONG AGO, PICKLES AND JELLIES SHARED THE KINGDOM IN HARMONY.",
+                "WHEN EMPATHY ROBOTS INVADED, MAYOR PICKLE SWORE TO PROTECT THE REALM.",
+                "CHEF BERRY INFUSED GOLDEN JELLY WITH ULTRA BOUNCE ENERGY.",
+                "MINT JELLY SCOUTED THE CITADEL FROM THE ICE PEAKS ALONE.",
+                "WITH 25 DLCS UNITED, HANDSOME JELLY BROS STAND UNSTOPPABLE!"
+            };
+            emp_draw_text_centered(eng, &s->font_atlas, "LOST LORE CODEX", VIEW_W / 2, 196, 2);
+            emp_draw_rect_alpha(eng, 120, 244, 720, 140, 0xCC0F172Au);
+            emp_draw_text_centered(eng, &s->font_atlas, CTITLES[g->codex_page], VIEW_W / 2, 268, 1);
+            emp_draw_text_centered(eng, &s->font_atlas, CBODY[g->codex_page], VIEW_W / 2, 318, 1);
+            emp_draw_rect_alpha(eng, 200, 410, 160, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "< PREV", 280, 417, 1);
+            emp_draw_rect_alpha(eng, 600, 410, 160, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "NEXT >", 680, 417, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_ARCADE) {
+            static const char *AGAMES[3] = { "FLAPPY JELLY", "SPACE PICKLE", "STAR PACHINKO" };
+            for (int t = 0; t < 3; t++) {
+                emp_draw_rect_alpha(eng, 180 + t * 205, 198, 190, 28, g->arcade_game == t ? 0xD8EC4899u : 0xB01E293Bu);
+                emp_draw_text_centered(eng, &s->font_atlas, AGAMES[t], 180 + t * 205 + 95, 204, 1);
+            }
+            emp_draw_rect_alpha(eng, 140, 232, 680, 200, 0xD0090D16u);
+            emp_draw_sprite(eng, &s->hero_idle, g->arc_x, g->arc_y, false);
+            emp_draw_sprite(eng, &s->emp_drone[0], g->arc_tx, g->arc_ty, false);
+            snprintf(buf, sizeof(buf), "ARCADE SCORE: %d   (SPACE/CLICK TO PLAY)", g->arc_score);
+            emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 446, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_JUKEBOX) {
+            static const char *TRACKS[5] = {
+                "1. GRASSLAND BOUNCE (8-BIT)", "2. ICE CAVERN CHILL", "3. NEON CYBER RUSH",
+                "4. VOLCANO BOSS METAL", "5. PICKLE STAR FANFARE"
+            };
+            emp_draw_text_centered(eng, &s->font_atlas, "CHIPTUNE JUKEBOX", VIEW_W / 2, 196, 2);
+            for (int i = 0; i < 5; i++) {
+                emp_draw_rect_alpha(eng, 200, 240 + i * 38, 560, 32, g->jukebox_track == i ? 0xD8EC4899u : 0xB01E293Bu);
+                emp_draw_text_centered(eng, &s->font_atlas, TRACKS[i], VIEW_W / 2, 248 + i * 38, 1);
+            }
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_MODS) {
+            emp_draw_text_centered(eng, &s->font_atlas, "CUSTOM PACK LOADER (MODS/*.EMP)", VIEW_W / 2, 196, 1);
+            emp_draw_rect_alpha(eng, 640, 200, 160, 28, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "REFRESH", 720, 206, 1);
+            if (g->mod_count == 0) {
+                emp_draw_text_centered(eng, &s->font_atlas, "NO .EMP MODS FOUND IN MODS/ FOLDER YET", VIEW_W / 2, 300, 1);
+            } else {
+                for (int i = 0; i < g->mod_count; i++) {
+                    emp_draw_rect_alpha(eng, 180, 244 + i * 32, 600, 26, 0xB01E293Bu);
+                    emp_draw_text_centered(eng, &s->font_atlas, g->mod_names[i], VIEW_W / 2, 249 + i * 32, 1);
                 }
             }
-            emp_draw_text_centered(eng, &s->font_atlas, "CLICK ANY ITEM OR USE ARROWS + ENTER", VIEW_W / 2, 476, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
+        } else if (g->mode == MODE_BOSS_MAKER) {
+            emp_draw_text_centered(eng, &s->font_atlas, "CUSTOM BOSS MAKER", VIEW_W / 2, 196, 2);
+            snprintf(buf, sizeof(buf), "BOSS HP: %d (CLICK TO CYCLE)", g->custom_boss_hp);
+            emp_draw_rect_alpha(eng, 200, 246, 560, 34, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 255, 1);
+            snprintf(buf, sizeof(buf), "BOSS SPEED: %dX (CLICK TO CYCLE)", g->custom_boss_spd);
+            emp_draw_rect_alpha(eng, 200, 294, 560, 34, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, buf, VIEW_W / 2, 303, 1);
+            emp_draw_rect_alpha(eng, 260, 370, 440, 42, 0xD8EC4899u); emp_draw_text_centered(eng, &s->font_atlas, "FIGHT CUSTOM BOSS!", VIEW_W / 2, 383, 1);
+            emp_draw_rect_alpha(eng, 40, 470, 120, 30, 0xB01E293Bu); emp_draw_text_centered(eng, &s->font_atlas, "BACK", 100, 477, 1);
         } else if (g->mode == MODE_PAUSED) {
             emp_draw_text_centered(eng, &s->font_atlas, "PAUSED", VIEW_W / 2, 244, 2);
             char mus_lbl[64], sfx_lbl[64];
@@ -2613,10 +3290,16 @@ static void game_shutdown(EmpEngine *eng, void *user) {
     (void)eng;
     GameState *g = (GameState *)user;
     SpriteBank *s = &g->spr;
+    emp_net_close();
     emp_free_sprite(&s->hero_idle); emp_free_sprite(&s->hero_run1); emp_free_sprite(&s->hero_run2);
     emp_free_sprite(&s->hero_jump); emp_free_sprite(&s->hero_star); emp_free_sprite(&s->hero_shades);
+    emp_free_sprite(&s->skin_cyber); emp_free_sprite(&s->skin_ninja);
+    emp_free_sprite(&s->skin_astro); emp_free_sprite(&s->skin_crown);
     emp_free_sprite(&s->p2_idle); emp_free_sprite(&s->p2_run1); emp_free_sprite(&s->p2_run2);
     emp_free_sprite(&s->p2_jump); emp_free_sprite(&s->p2_bubble);
+    emp_free_sprite(&s->npc_mayor); emp_free_sprite(&s->npc_chef);
+    emp_free_sprite(&s->pet_pickle); emp_free_sprite(&s->pet_fairy); emp_free_sprite(&s->pet_pup);
+    emp_free_sprite(&s->kart_jelly);
     for (int i = 0; i < 2; i++) {
         emp_free_sprite(&s->emp_patrol[i]);
         emp_free_sprite(&s->emp_hopper[i]);
@@ -2641,7 +3324,8 @@ static void game_shutdown(EmpEngine *eng, void *user) {
         emp_free_sprite(&s->coin[i]);
         emp_free_sprite(&s->particle[i]);
     }
-    for (int i = 0; i < 9; i++) emp_free_sprite(&s->tile[i]);
+    for (int i = 0; i < 11; i++) emp_free_sprite(&s->tile[i]);
+    emp_free_sprite(&s->tile_rhythm_off);
     emp_free_sprite(&s->cloud); emp_free_sprite(&s->hill);
     emp_free_sprite(&s->flag_pole);
     emp_free_sprite(&s->heart_full); emp_free_sprite(&s->heart_empty);
@@ -2658,7 +3342,7 @@ int main(void) {
         .on_render = game_render,
         .on_shutdown = game_shutdown
     };
-    int rc = emp_run(&eng, "Handsome Jelly Bros v2.0 — Super Jelly World", VIEW_W, VIEW_H, cb, state);
+    int rc = emp_run(&eng, "Handsome Jelly Bros v3.0 — 25-DLC Mega Expansion", VIEW_W, VIEW_H, cb, state);
     free(state);
     return rc;
 }

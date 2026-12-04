@@ -25,6 +25,19 @@ bool emp_http_get(const char *url, char *out, int max_len) {
     (void)url; (void)out; (void)max_len;
     return false;
 }
+bool emp_upnp_forward(uint16_t port, char *out_ext_ip, int ip_len, char *out_status, int st_len) {
+    (void)port;
+    if (out_ext_ip && ip_len > 0) snprintf(out_ext_ip, (size_t)ip_len, "127.0.0.1");
+    if (out_status && st_len > 0) snprintf(out_status, (size_t)st_len, "HEADLESS");
+    return false;
+}
+bool emp_net_host(uint16_t port) { (void)port; return false; }
+bool emp_net_join(const char *ip, uint16_t port) { (void)ip; (void)port; return false; }
+void emp_net_close(void) {}
+bool emp_net_send(const void *data, int len) { (void)data; (void)len; return false; }
+int  emp_net_recv(void *data, int max_len) { (void)data; (void)max_len; return 0; }
+bool emp_net_active(void) { return false; }
+int  emp_list_mods(const EmpEngine *eng, char names[8][64]) { (void)eng; (void)names; return 0; }
 
 int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbacks cb, void *user) {
     (void)title;
