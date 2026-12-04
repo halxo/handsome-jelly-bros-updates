@@ -433,6 +433,120 @@ def make_extra_sprites():
     print("Generated extra DLC, Spiky Empathy, Boot, Shockwave, and Checkpoint sprites")
 
 
+def make_v2_sprites():
+    # 1. Player 2 (Mint Jelly Bro - 64x64)
+    face = load_handsome_face(44)
+    # Tint face slightly minty
+    mint_tint = Image.new("RGBA", face.size, (110, 231, 183, 55))
+    p2_face = Image.alpha_composite(face, mint_tint)
+
+    def build_p2(left_foot, right_foot, left_hand, right_hand, head_y):
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.ellipse((4, 4, 60, 60), fill=(16, 185, 129, 70), outline=(5, 150, 105, 180), width=2)
+        for (fx, fy) in (left_foot, right_foot):
+            d.ellipse((fx - 10, fy - 6, fx + 10, fy + 6), fill=(13, 148, 136, 255), outline=(19, 78, 74, 255), width=2)
+        img.alpha_composite(p2_face, (10, head_y))
+        for (hx, hy) in (left_hand, right_hand):
+            d.ellipse((hx - 6, hy - 6, hx + 6, hy + 6), fill=(236, 253, 245, 255), outline=(6, 78, 59, 255), width=2)
+        return img
+
+    save_tga(build_p2((22, 56), (42, 56), (9, 36), (55, 36), 8), "p2_idle.tga")
+    save_tga(build_p2((17, 55), (46, 57), (8, 30), (56, 40), 7), "p2_run1.tga")
+    save_tga(build_p2((26, 57), (38, 54), (10, 40), (54, 30), 9), "p2_run2.tga")
+    save_tga(build_p2((20, 56), (44, 53), (8, 22), (56, 22), 5), "p2_jump.tga")
+
+    # P2 Bubble (72x72)
+    bub = Image.new("RGBA", (72, 72), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(bub)
+    bd.ellipse((2, 2, 70, 70), fill=(167, 243, 208, 105), outline=(52, 211, 153, 235), width=3)
+    bd.ellipse((14, 10, 32, 20), fill=(255, 255, 255, 160))
+    bub.alpha_composite(build_p2((22, 56), (42, 56), (9, 36), (55, 36), 8), (4, 4))
+    save_tga(bub, "p2_bubble.tga")
+
+    # 2. Pickle Blaster (32x32) & Pickle Shot (20x20)
+    pb = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pb)
+    d.rounded_rectangle((4, 10, 28, 20), radius=5, fill=(34, 197, 94, 255), outline=(20, 83, 45, 255), width=2)
+    d.rounded_rectangle((6, 18, 13, 28), radius=3, fill=(22, 163, 74, 255), outline=(20, 83, 45, 255), width=2)
+    d.ellipse((22, 12, 26, 18), fill=(187, 247, 208, 255))
+    save_tga(pb, "pickle_blaster.tga")
+
+    ps = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ps)
+    d.ellipse((2, 4, 18, 16), fill=(74, 222, 128, 255), outline=(20, 83, 45, 255), width=2)
+    d.ellipse((6, 7, 11, 10), fill=(220, 252, 231, 220))
+    save_tga(ps, "pickle_shot.tga")
+
+    # 3. Jet Jelly Wings (32x32) & Golden Star (32x32)
+    wg = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    d = ImageDraw.Draw(wg)
+    d.polygon([(16, 22), (2, 8), (8, 24)], fill=(224, 242, 254, 255), outline=(14, 165, 233, 255))
+    d.polygon([(16, 22), (30, 8), (24, 24)], fill=(224, 242, 254, 255), outline=(14, 165, 233, 255))
+    d.ellipse((11, 14, 21, 26), fill=(250, 204, 21, 255), outline=(161, 98, 7, 255), width=2)
+    save_tga(wg, "wings_powerup.tga")
+
+    st = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    d = ImageDraw.Draw(st)
+    pts = []
+    for i in range(10):
+        ang = -math.pi / 2 + i * math.pi / 5
+        r = 14 if i % 2 == 0 else 6
+        pts.append((16 + math.cos(ang) * r, 16 + math.sin(ang) * r))
+    d.polygon(pts, fill=(253, 224, 71, 255), outline=(180, 83, 9, 255))
+    save_tga(st, "star_powerup.tga")
+
+    # 4. Moving Platform (48x48) & Crumble Block (48x48)
+    mv = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+    d = ImageDraw.Draw(mv)
+    d.rounded_rectangle((1, 2, 46, 46), radius=8, fill=(14, 165, 233, 255), outline=(12, 74, 110, 255), width=3)
+    d.rounded_rectangle((6, 6, 41, 14), radius=4, fill=(186, 230, 253, 220))
+    d.polygon([(16, 26), (10, 32), (16, 38)], fill=(255, 255, 255, 220))
+    d.polygon([(32, 26), (38, 32), (32, 38)], fill=(255, 255, 255, 220))
+    save_tga(mv, "tile_moving.tga")
+
+    cr = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+    d = ImageDraw.Draw(cr)
+    d.rounded_rectangle((1, 2, 46, 46), radius=8, fill=(217, 119, 6, 255), outline=(120, 53, 15, 255), width=3)
+    d.line((10, 6, 22, 24), fill=(120, 53, 15, 255), width=3)
+    d.line((22, 24), (16, 42), fill=(120, 53, 15, 255), width=3) if False else None
+    d.line((22, 24, 16, 42), fill=(120, 53, 15, 255), width=3)
+    d.line((34, 8, 26, 28), fill=(120, 53, 15, 255), width=3)
+    save_tga(cr, "tile_crumble.tga")
+
+    # 5. Warp Pipe (64x80)
+    wp = Image.new("RGBA", (64, 80), (0, 0, 0, 0))
+    d = ImageDraw.Draw(wp)
+    d.rounded_rectangle((8, 22, 56, 79), radius=4, fill=(34, 197, 94, 255), outline=(20, 83, 45, 255), width=3)
+    d.rounded_rectangle((2, 4, 62, 26), radius=6, fill=(74, 222, 128, 255), outline=(20, 83, 45, 255), width=3)
+    d.rectangle((14, 28, 22, 75), fill=(187, 247, 208, 140))
+    d.rectangle((10, 8, 20, 22), fill=(220, 252, 231, 180))
+    save_tga(wp, "warp_pipe.tga")
+
+    # 6. Trophy (32x32), Map Nodes (32x32), Weather Flake (12x12)
+    tr = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    d = ImageDraw.Draw(tr)
+    d.rounded_rectangle((8, 4, 24, 18), radius=4, fill=(250, 204, 21, 255), outline=(146, 64, 14, 255), width=2)
+    d.rectangle((14, 18, 18, 24), fill=(234, 179, 8, 255))
+    d.rounded_rectangle((9, 24, 23, 29), radius=2, fill=(180, 83, 9, 255))
+    save_tga(tr, "trophy_gold.tga")
+
+    for done, nm in [(False, "map_node.tga"), (True, "map_node_done.tga")]:
+        nd = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+        d = ImageDraw.Draw(nd)
+        col = (34, 197, 94, 255) if done else (236, 72, 153, 255)
+        out = (20, 83, 45, 255) if done else (131, 24, 67, 255)
+        d.ellipse((3, 3, 29, 29), fill=col, outline=out, width=3)
+        d.ellipse((9, 8, 16, 14), fill=(255, 255, 255, 190))
+        save_tga(nd, nm)
+
+    wf = Image.new("RGBA", (12, 12), (0, 0, 0, 0))
+    d = ImageDraw.Draw(wf)
+    d.ellipse((2, 2, 10, 10), fill=(255, 255, 255, 200))
+    save_tga(wf, "weather_flake.tga")
+    print("Generated v2.0.0 Co-op, Powerup, Platform, Pipe, Trophy, Map & Weather sprites")
+
+
 if __name__ == "__main__":
     make_hero_sprites()
     make_empathy_sprites()
@@ -440,4 +554,5 @@ if __name__ == "__main__":
     make_tiles()
     make_world_and_hud_sprites()
     make_extra_sprites()
+    make_v2_sprites()
     print(f"Done! All 2D sprites written to {OUT_DIR}")

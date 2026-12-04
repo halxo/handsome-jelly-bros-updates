@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 #define EMP_ENGINE_NAME    "Empathy 2D Engine"
-#define EMP_ENGINE_VERSION "1.0.0"
+#define EMP_ENGINE_VERSION "2.0.0"
 
 typedef struct EmpSprite {
     int w;
@@ -18,11 +18,19 @@ typedef struct EmpInput {
     bool left;
     bool right;
     bool jump;
+    bool down;
     bool left_pressed;
     bool right_pressed;
     bool up_pressed;
     bool down_pressed;
     bool jump_pressed;
+    bool shoot_pressed;
+    bool p2_left;
+    bool p2_right;
+    bool p2_jump;
+    bool p2_jump_pressed;
+    bool p2_shoot_pressed;
+    bool tab_pressed;
     bool enter_pressed;
     bool restart_pressed;
     bool mute_pressed;
@@ -32,6 +40,11 @@ typedef struct EmpInput {
     bool pause_pressed;
     bool escape_pressed;
     char typed_char;
+    int mouse_x;
+    int mouse_y;
+    bool mouse_left;
+    bool mouse_right;
+    bool mouse_left_pressed;
 } EmpInput;
 
 typedef struct EmpSpring {
@@ -49,6 +62,8 @@ typedef enum EmpSfxId {
     EMP_SFX_STAR,
     EMP_SFX_HURT,
     EMP_SFX_WIN,
+    EMP_SFX_SHOOT,
+    EMP_SFX_POWERUP,
     EMP_SFX_COUNT
 } EmpSfxId;
 
@@ -110,6 +125,11 @@ bool emp_aabb_overlap(float ax, float ay, float aw, float ah, float bx, float by
 void emp_audio_init(void);
 void emp_audio_shutdown(void);
 void emp_play_sfx(EmpEngine *eng, EmpSfxId id);
+void emp_set_music_track(int track_id);
+
+/* Clipboard (implemented by platform backend) */
+bool emp_set_clipboard(const char *text);
+bool emp_get_clipboard(char *out, int max_len);
 
 /* Framebuffer Export (for headless testing & screenshots) */
 bool emp_save_framebuffer_tga(const EmpEngine *eng, const char *path);

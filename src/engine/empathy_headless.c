@@ -10,6 +10,17 @@ void emp_audio_shutdown(void) {}
 void emp_play_sfx(EmpEngine *eng, EmpSfxId id) {
     (void)eng; (void)id;
 }
+void emp_set_music_track(int track_id) {
+    (void)track_id;
+}
+bool emp_set_clipboard(const char *text) {
+    (void)text;
+    return false;
+}
+bool emp_get_clipboard(char *out, int max_len) {
+    (void)out; (void)max_len;
+    return false;
+}
 
 int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbacks cb, void *user) {
     (void)title;

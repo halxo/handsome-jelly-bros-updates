@@ -32,10 +32,12 @@ typedef struct {
     bool active;
 } SfxVoice;
 
+#define NUM_MUSIC_TRACKS 6
 static SfxClip g_sfx[EMP_SFX_COUNT] = {0};
 static SfxVoice g_voices[MAX_SFX_VOICES] = {0};
-static int16_t *g_music_pcm = NULL;
-static int g_music_len = 0;
+static int16_t *g_music_tracks[NUM_MUSIC_TRACKS] = {0};
+static int g_music_track_len[NUM_MUSIC_TRACKS] = {0};
+static int g_cur_track = 0;
 static int g_music_pos = 0;
 
 static HWAVEOUT g_waveout = NULL;
@@ -77,25 +79,11 @@ static SfxClip build_pcm_tone(float f0, float f1, float dur_sec, int wave_type, 
     return clip;
 }
 
-static void build_chiptune_loop(void) {
-    /* Cheerful 32-step Mario-style jelly chiptune loop (C major / G7) */
-    static const float lead_hz[32] = {
-        523.25f, 0, 659.25f, 783.99f,  659.25f, 0, 523.25f, 587.33f,
-        659.25f, 659.25f, 0, 523.25f,  587.33f, 0, 392.00f, 0,
-        523.25f, 0, 659.25f, 783.99f,  880.00f, 0, 783.99f, 659.25f,
-        587.33f, 659.25f, 523.25f, 0,  392.00f, 440.00f, 493.88f, 0
-    };
-    static const float bass_hz[32] = {
-        130.81f, 0, 196.00f, 0, 130.81f, 0, 196.00f, 0,
-        146.83f, 0, 196.00f, 0, 196.00f, 0, 146.83f, 0,
-        130.81f, 0, 196.00f, 0, 174.61f, 0, 130.81f, 0,
-        196.00f, 0, 130.81f, 0, 196.00f, 0, 146.83f, 0
-    };
-
-    const int step_samps = AUDIO_RATE / 7; /* ~142ms per eighth note */
-    g_music_len = step_samps * 32;
-    g_music_pcm = (int16_t *)calloc((size_t)g_music_len, sizeof(int16_t));
-    if (!g_music_pcm) return;
+static void build_chiptune_track(int idx, const float lead_hz[32], const float bass_hz[32], int steps_per_sec) {
+    const int step_samps = AUDIO_RATE / steps_per_sec;
+    g_music_track_len[idx] = step_samps * 32;
+    g_music_tracks[idx] = (int16_t *)calloc((size_t)g_music_track_len[idx], sizeof(int16_t));
+    if (!g_music_tracks[idx]) return;
 
     double lp = 0.0, bp = 0.0;
     for (int st = 0; st < 32; st++) {
@@ -108,19 +96,51 @@ static void build_chiptune_loop(void) {
             if (lf > 0.0f) {
                 lp += (2.0 * M_PI * (double)lf) / (double)AUDIO_RATE;
                 float sq = (sinf((float)lp) >= 0.0f) ? 1.0f : -1.0f;
-                mix += sq * env * 2200.0f;
+                mix += sq * env * 2100.0f;
             }
             if (bf > 0.0f) {
                 bp += (2.0 * M_PI * (double)bf) / (double)AUDIO_RATE;
                 double cyc = fmod(bp / (2.0 * M_PI), 1.0);
                 float tri = (float)(cyc < 0.5 ? (4.0 * cyc - 1.0) : (3.0 - 4.0 * cyc));
-                mix += tri * (1.0f - t * 0.4f) * 2600.0f;
+                mix += tri * (1.0f - t * 0.4f) * 2500.0f;
             }
             int v = (int)mix;
             if (v > 32767) v = 32767;
             if (v < -32768) v = -32768;
-            g_music_pcm[st * step_samps + i] = (int16_t)v;
+            g_music_tracks[idx][st * step_samps + i] = (int16_t)v;
         }
+    }
+}
+
+static void build_all_chiptune_tracks(void) {
+    static const float l0[32] = { 523.25f,0,659.25f,783.99f, 659.25f,0,523.25f,587.33f, 659.25f,659.25f,0,523.25f, 587.33f,0,392.00f,0, 523.25f,0,659.25f,783.99f, 880.00f,0,783.99f,659.25f, 587.33f,659.25f,523.25f,0, 392.00f,440.00f,493.88f,0 };
+    static const float b0[32] = { 130.81f,0,196.00f,0, 130.81f,0,196.00f,0, 146.83f,0,196.00f,0, 196.00f,0,146.83f,0, 130.81f,0,196.00f,0, 174.61f,0,130.81f,0, 196.00f,0,130.81f,0, 196.00f,0,146.83f,0 };
+    static const float l1[32] = { 587.33f,0,659.25f,698.46f, 880.00f,0,698.46f,659.25f, 587.33f,0,523.25f,587.33f, 659.25f,0,440.00f,0, 587.33f,698.46f,880.00f,0, 987.77f,880.00f,698.46f,659.25f, 587.33f,523.25f,440.00f,0, 523.25f,587.33f,659.25f,0 };
+    static const float b1[32] = { 146.83f,0,220.00f,0, 146.83f,0,220.00f,0, 130.81f,0,196.00f,0, 146.83f,0,220.00f,0, 146.83f,0,220.00f,0, 174.61f,0,130.81f,0, 146.83f,0,220.00f,0, 196.00f,0,146.83f,0 };
+    static const float l2[32] = { 440.00f,523.25f,659.25f,0, 880.00f,783.99f,659.25f,0, 587.33f,659.25f,523.25f,0, 493.88f,440.00f,392.00f,0, 440.00f,523.25f,659.25f,783.99f, 880.00f,0,1046.50f,880.00f, 783.99f,659.25f,587.33f,523.25f, 493.88f,587.33f,659.25f,0 };
+    static const float b2[32] = { 110.00f,110.00f,164.81f,0, 110.00f,110.00f,164.81f,0, 146.83f,146.83f,220.00f,0, 130.81f,0,196.00f,0, 110.00f,110.00f,164.81f,0, 174.61f,0,220.00f,0, 164.81f,0,146.83f,0, 130.81f,0,164.81f,0 };
+    static const float l3[32] = { 329.63f,349.23f,440.00f,0, 493.88f,440.00f,349.23f,329.63f, 659.25f,0,587.33f,523.25f, 493.88f,440.00f,392.00f,0, 329.63f,440.00f,493.88f,659.25f, 698.46f,659.25f,587.33f,493.88f, 440.00f,392.00f,349.23f,329.63f, 293.66f,329.63f,392.00f,0 };
+    static const float b3[32] = { 82.41f,0,164.81f,0, 82.41f,0,164.81f,0, 87.31f,0,174.61f,0, 98.00f,0,164.81f,0, 82.41f,0,164.81f,0, 110.00f,0,87.31f,0, 98.00f,0,87.31f,0, 82.41f,0,123.47f,0 };
+    static const float l4[32] = { 440.00f,0,466.16f,440.00f, 523.25f,0,466.16f,440.00f, 587.33f,0,523.25f,466.16f, 440.00f,392.00f,349.23f,0, 659.25f,0,698.46f,659.25f, 587.33f,523.25f,466.16f,440.00f, 523.25f,587.33f,659.25f,698.46f, 880.00f,0,659.25f,0 };
+    static const float b4[32] = { 110.00f,110.00f,220.00f,110.00f, 110.00f,110.00f,220.00f,110.00f, 116.54f,116.54f,233.08f,116.54f, 130.81f,130.81f,196.00f,130.81f, 110.00f,110.00f,220.00f,110.00f, 146.83f,146.83f,220.00f,146.83f, 164.81f,164.81f,246.94f,164.81f, 220.00f,0,164.81f,0 };
+    static const float l5[32] = { 523.25f,659.25f,783.99f,1046.50f, 783.99f,659.25f,523.25f,783.99f, 587.33f,698.46f,880.00f,1174.66f, 880.00f,698.46f,587.33f,880.00f, 659.25f,783.99f,987.77f,1318.51f, 987.77f,783.99f,659.25f,987.77f, 1046.50f,987.77f,880.00f,783.99f, 659.25f,783.99f,1046.50f,0 };
+    static const float b5[32] = { 130.81f,261.63f,196.00f,261.63f, 130.81f,261.63f,196.00f,261.63f, 146.83f,293.66f,220.00f,293.66f, 146.83f,293.66f,220.00f,293.66f, 164.81f,329.63f,246.94f,329.63f, 164.81f,329.63f,246.94f,329.63f, 196.00f,392.00f,261.63f,392.00f, 130.81f,261.63f,196.00f,0 };
+
+    build_chiptune_track(0, l0, b0, 7);
+    build_chiptune_track(1, l1, b1, 7);
+    build_chiptune_track(2, l2, b2, 8);
+    build_chiptune_track(3, l3, b3, 8);
+    build_chiptune_track(4, l4, b4, 10);
+    build_chiptune_track(5, l5, b5, 12);
+}
+
+void emp_set_music_track(int track_id) {
+    if (track_id < 0 || track_id >= NUM_MUSIC_TRACKS) track_id = 0;
+    if (g_cur_track != track_id) {
+        EnterCriticalSection(&g_audio_cs);
+        g_cur_track = track_id;
+        g_music_pos = 0;
+        LeaveCriticalSection(&g_audio_cs);
     }
 }
 
@@ -135,11 +155,13 @@ static void mix_audio_buffer(int16_t *out, int count) {
     int svol = g_eng ? g_eng->sfx_vol : 100;
 
     EnterCriticalSection(&g_audio_cs);
+    int16_t *m_pcm = g_music_tracks[g_cur_track];
+    int m_len = g_music_track_len[g_cur_track];
     for (int i = 0; i < count; i++) {
         int32_t acc = 0;
-        if (g_music_pcm && g_music_len > 0 && mvol > 0) {
-            acc += (g_music_pcm[g_music_pos] * mvol) / 100;
-            g_music_pos = (g_music_pos + 1) % g_music_len;
+        if (m_pcm && m_len > 0 && mvol > 0) {
+            acc += (m_pcm[g_music_pos] * mvol) / 100;
+            g_music_pos = (g_music_pos + 1) % m_len;
         }
         for (int v = 0; v < MAX_SFX_VOICES; v++) {
             if (!g_voices[v].active) continue;
@@ -173,16 +195,18 @@ static DWORD WINAPI audio_thread_proc(LPVOID param) {
 
 void emp_audio_init(void) {
     InitializeCriticalSection(&g_audio_cs);
-    g_sfx[EMP_SFX_JUMP]   = build_pcm_tone(260.0f, 600.0f, 0.15f, 2, 0.35f);
-    g_sfx[EMP_SFX_BOING]  = build_pcm_tone(210.0f, 820.0f, 0.24f, 0, 0.40f);
-    g_sfx[EMP_SFX_LAND]   = build_pcm_tone(180.0f,  90.0f, 0.08f, 0, 0.22f);
-    g_sfx[EMP_SFX_COIN]   = build_pcm_tone(987.0f, 1318.0f, 0.16f, 1, 0.25f);
-    g_sfx[EMP_SFX_SQUISH] = build_pcm_tone(440.0f, 120.0f, 0.15f, 1, 0.35f);
-    g_sfx[EMP_SFX_BONK]   = build_pcm_tone(220.0f, 460.0f, 0.12f, 1, 0.30f);
-    g_sfx[EMP_SFX_STAR]   = build_pcm_tone(523.0f, 1046.0f, 0.35f, 2, 0.35f);
-    g_sfx[EMP_SFX_HURT]   = build_pcm_tone(310.0f, 100.0f, 0.25f, 1, 0.38f);
-    g_sfx[EMP_SFX_WIN]    = build_pcm_tone(523.0f, 1318.0f, 0.45f, 2, 0.40f);
-    build_chiptune_loop();
+    g_sfx[EMP_SFX_JUMP]    = build_pcm_tone(260.0f, 600.0f, 0.15f, 2, 0.35f);
+    g_sfx[EMP_SFX_BOING]   = build_pcm_tone(210.0f, 820.0f, 0.24f, 0, 0.40f);
+    g_sfx[EMP_SFX_LAND]    = build_pcm_tone(180.0f,  90.0f, 0.08f, 0, 0.22f);
+    g_sfx[EMP_SFX_COIN]    = build_pcm_tone(987.0f, 1318.0f, 0.16f, 1, 0.25f);
+    g_sfx[EMP_SFX_SQUISH]  = build_pcm_tone(440.0f, 120.0f, 0.15f, 1, 0.35f);
+    g_sfx[EMP_SFX_BONK]    = build_pcm_tone(220.0f, 460.0f, 0.12f, 1, 0.30f);
+    g_sfx[EMP_SFX_STAR]    = build_pcm_tone(523.0f, 1046.0f, 0.35f, 2, 0.35f);
+    g_sfx[EMP_SFX_HURT]    = build_pcm_tone(310.0f, 100.0f, 0.25f, 1, 0.38f);
+    g_sfx[EMP_SFX_WIN]     = build_pcm_tone(523.0f, 1318.0f, 0.45f, 2, 0.40f);
+    g_sfx[EMP_SFX_SHOOT]   = build_pcm_tone(720.0f, 260.0f, 0.12f, 1, 0.30f);
+    g_sfx[EMP_SFX_POWERUP] = build_pcm_tone(440.0f, 1175.0f, 0.32f, 2, 0.36f);
+    build_all_chiptune_tracks();
 
     WAVEFORMATEX wfx = {0};
     wfx.wFormatTag = WAVE_FORMAT_PCM;
@@ -227,8 +251,11 @@ void emp_audio_shutdown(void) {
         free(g_sfx[i].samples);
         g_sfx[i].samples = NULL;
     }
-    free(g_music_pcm);
-    g_music_pcm = NULL;
+    for (int i = 0; i < NUM_MUSIC_TRACKS; i++) {
+        free(g_music_tracks[i]);
+        g_music_tracks[i] = NULL;
+        g_music_track_len[i] = 0;
+    }
     DeleteCriticalSection(&g_audio_cs);
 }
 
@@ -247,12 +274,65 @@ void emp_play_sfx(EmpEngine *eng, EmpSfxId id) {
     LeaveCriticalSection(&g_audio_cs);
 }
 
+bool emp_set_clipboard(const char *text) {
+    if (!text || !OpenClipboard(NULL)) return false;
+    EmptyClipboard();
+    size_t len = strlen(text) + 1;
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (!hMem) { CloseClipboard(); return false; }
+    memcpy(GlobalLock(hMem), text, len);
+    GlobalUnlock(hMem);
+    SetClipboardData(CF_TEXT, hMem);
+    CloseClipboard();
+    return true;
+}
+
+bool emp_get_clipboard(char *out, int max_len) {
+    if (!out || max_len <= 1 || !OpenClipboard(NULL)) return false;
+    HANDLE hData = GetClipboardData(CF_TEXT);
+    if (!hData) { CloseClipboard(); return false; }
+    const char *psz = (const char *)GlobalLock(hData);
+    if (!psz) { CloseClipboard(); return false; }
+    strncpy(out, psz, (size_t)(max_len - 1));
+    out[max_len - 1] = '\0';
+    GlobalUnlock(hData);
+    CloseClipboard();
+    return true;
+}
+
 static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CLOSE:
         case WM_DESTROY:
             if (g_eng) g_eng->running = false;
             PostQuitMessage(0);
+            return 0;
+        case WM_MOUSEMOVE:
+            if (g_eng) {
+                g_eng->input.mouse_x = (int)(short)LOWORD(lParam);
+                g_eng->input.mouse_y = (int)(short)HIWORD(lParam);
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+            if (g_eng) {
+                g_eng->input.mouse_x = (int)(short)LOWORD(lParam);
+                g_eng->input.mouse_y = (int)(short)HIWORD(lParam);
+                g_eng->input.mouse_left = true;
+                g_eng->input.mouse_left_pressed = true;
+            }
+            return 0;
+        case WM_LBUTTONUP:
+            if (g_eng) g_eng->input.mouse_left = false;
+            return 0;
+        case WM_RBUTTONDOWN:
+            if (g_eng) {
+                g_eng->input.mouse_x = (int)(short)LOWORD(lParam);
+                g_eng->input.mouse_y = (int)(short)HIWORD(lParam);
+                g_eng->input.mouse_right = true;
+            }
+            return 0;
+        case WM_RBUTTONUP:
+            if (g_eng) g_eng->input.mouse_right = false;
             return 0;
         case WM_KEYDOWN:
             if (g_eng) {
@@ -269,8 +349,20 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     if (!was_down) g_eng->input.jump_pressed = true;
                     g_eng->input.jump = true;
                 }
+                if (wParam == VK_DOWN || wParam == 'S') {
+                    if (!was_down) g_eng->input.down_pressed = true;
+                    g_eng->input.down = true;
+                }
+                if ((wParam == 'F' || wParam == VK_LSHIFT) && !was_down) g_eng->input.shoot_pressed = true;
+                if (wParam == 'J') g_eng->input.p2_left = true;
+                if (wParam == 'L') g_eng->input.p2_right = true;
+                if (wParam == 'I') {
+                    if (!was_down) g_eng->input.p2_jump_pressed = true;
+                    g_eng->input.p2_jump = true;
+                }
+                if (wParam == VK_RSHIFT && !was_down) g_eng->input.p2_shoot_pressed = true;
+                if (wParam == VK_TAB && !was_down)    g_eng->input.tab_pressed = true;
                 if (wParam == VK_UP && !was_down)     g_eng->input.up_pressed = true;
-                if (wParam == VK_DOWN && !was_down)   g_eng->input.down_pressed = true;
                 if (wParam == VK_BACK && !was_down)   g_eng->input.backspace_pressed = true;
                 if (wParam == VK_RETURN && !was_down) g_eng->input.enter_pressed = true;
                 if (wParam == 'R' && !was_down)       g_eng->input.restart_pressed = true;
@@ -291,6 +383,10 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (wParam == VK_LEFT || wParam == 'A')  g_eng->input.left = false;
                 if (wParam == VK_RIGHT || wParam == 'D') g_eng->input.right = false;
                 if (wParam == VK_SPACE || wParam == VK_UP || wParam == 'W') g_eng->input.jump = false;
+                if (wParam == VK_DOWN || wParam == 'S')  g_eng->input.down = false;
+                if (wParam == 'J') g_eng->input.p2_left = false;
+                if (wParam == 'L') g_eng->input.p2_right = false;
+                if (wParam == 'I') g_eng->input.p2_jump = false;
             }
             return 0;
         case WM_KILLFOCUS:
@@ -298,6 +394,12 @@ static LRESULT CALLBACK emp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 g_eng->input.left = false;
                 g_eng->input.right = false;
                 g_eng->input.jump = false;
+                g_eng->input.down = false;
+                g_eng->input.p2_left = false;
+                g_eng->input.p2_right = false;
+                g_eng->input.p2_jump = false;
+                g_eng->input.mouse_left = false;
+                g_eng->input.mouse_right = false;
             }
             return 0;
         default:
@@ -374,12 +476,17 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
     QueryPerformanceCounter(&prev);
 
     MSG msg;
+    DWORD prev_pad1_btns = 0, prev_pad2_btns = 0;
     while (eng->running) {
         eng->input.left_pressed = false;
         eng->input.right_pressed = false;
         eng->input.up_pressed = false;
         eng->input.down_pressed = false;
         eng->input.jump_pressed = false;
+        eng->input.shoot_pressed = false;
+        eng->input.p2_jump_pressed = false;
+        eng->input.p2_shoot_pressed = false;
+        eng->input.tab_pressed = false;
         eng->input.enter_pressed = false;
         eng->input.restart_pressed = false;
         eng->input.mute_pressed = false;
@@ -388,6 +495,7 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
         eng->input.backspace_pressed = false;
         eng->input.pause_pressed = false;
         eng->input.escape_pressed = false;
+        eng->input.mouse_left_pressed = false;
         eng->input.typed_char = 0;
 
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
@@ -399,6 +507,39 @@ int emp_run(EmpEngine *eng, const char *title, int width, int height, EmpCallbac
             DispatchMessageA(&msg);
         }
         if (!eng->running) break;
+
+        /* Poll WinMM Gamepads (Controller 1 -> P1, Controller 2 -> P2) */
+        JOYINFOEX ji1 = {0};
+        ji1.dwSize = sizeof(JOYINFOEX);
+        ji1.dwFlags = JOY_RETURNALL;
+        if (joyGetPosEx(JOYSTICKID1, &ji1) == JOYERR_NOERROR) {
+            if (ji1.dwXpos < 20000) eng->input.left = true;
+            else if (ji1.dwXpos > 45000) eng->input.right = true;
+            bool j1 = (ji1.dwButtons & JOY_BUTTON1) != 0;
+            bool s1 = (ji1.dwButtons & JOY_BUTTON2) != 0;
+            if (j1) {
+                if (!(prev_pad1_btns & JOY_BUTTON1)) eng->input.jump_pressed = true;
+                eng->input.jump = true;
+            }
+            if (s1 && !(prev_pad1_btns & JOY_BUTTON2)) eng->input.shoot_pressed = true;
+            if ((ji1.dwButtons & JOY_BUTTON8) && !(prev_pad1_btns & JOY_BUTTON8)) eng->input.pause_pressed = true;
+            prev_pad1_btns = ji1.dwButtons;
+        }
+        JOYINFOEX ji2 = {0};
+        ji2.dwSize = sizeof(JOYINFOEX);
+        ji2.dwFlags = JOY_RETURNALL;
+        if (joyGetPosEx(JOYSTICKID2, &ji2) == JOYERR_NOERROR) {
+            if (ji2.dwXpos < 20000) eng->input.p2_left = true;
+            else if (ji2.dwXpos > 45000) eng->input.p2_right = true;
+            bool j2 = (ji2.dwButtons & JOY_BUTTON1) != 0;
+            bool s2 = (ji2.dwButtons & JOY_BUTTON2) != 0;
+            if (j2) {
+                if (!(prev_pad2_btns & JOY_BUTTON1)) eng->input.p2_jump_pressed = true;
+                eng->input.p2_jump = true;
+            }
+            if (s2 && !(prev_pad2_btns & JOY_BUTTON2)) eng->input.p2_shoot_pressed = true;
+            prev_pad2_btns = ji2.dwButtons;
+        }
 
         QueryPerformanceCounter(&now);
         float dt = (float)(now.QuadPart - prev.QuadPart) / (float)freq.QuadPart;
